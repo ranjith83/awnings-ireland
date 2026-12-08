@@ -218,7 +218,8 @@ export class ReportsService {
             id: customer.customerId,
             companyName: customer.companyName,
             contactName: customer.contactName,
-            email: customer.contactEmail,
+            // Customers may have no contact: fall back to the customer's own email.
+            email: customer.contactEmail || customer.email,
             mobile: customer.mobilePhone,
             siteAddress: customer.siteAddress,
             totalInvoices: customerInvoices.length,

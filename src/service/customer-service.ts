@@ -56,7 +56,7 @@ export interface CustomerContact {
   dateOfBirth?: Date;
   mobile?: string;
   phone?: string;
-  email: string;
+  email?: string;
   customerId?: number;
 }
 
@@ -84,7 +84,8 @@ export interface CompanyWithContactDto {
   createdBy?: number;
   updatedDate?: Date;
   updatedBy?: number;
-  contacts: CustomerContactDto[];
+  // Optional: a customer can be created without any contact.
+  contacts?: CustomerContactDto[];
   assignedSalespersonId?: number;
   assignedSalespersonName?: string;
 }
@@ -92,7 +93,7 @@ export interface CompanyWithContactDto {
 export interface CustomerContactDto {
   firstName: string;
   lastName: string;
-  phone: string;
+  phone?: string;
   email?: string;
 }
 
@@ -123,10 +124,11 @@ export interface CompanyDto {
 }
 
 export interface ContactDto {
-  customerID: number;
+  // Must be named companyId to bind to the API's ContactDto.CompanyId.
+  companyId: number;
   firstName: string;
   lastName: string;
-  email: string;
+  email?: string;
   dateOfBirth?: Date;
   mobile?: string;
   phone?: string;
@@ -278,6 +280,10 @@ export class CustomerService {
                 break;
             case 403:
                 errorMessage = 'Forbidden: You do not have permission';
+                break;
+            case 409:
+                // e.g. duplicate customer email: show the server's explanation
+                errorMessage = error.error?.detail || 'This record conflicts with an existing one.';
                 break;
             case 404:
                 errorMessage = 'Not Found: The requested resource was not found';

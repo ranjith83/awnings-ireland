@@ -290,10 +290,10 @@
             </div>
             <div class="cust-two-col">
               <div class="cust-field-row">
-                <label class="cust-label">Phone <span class="required">*</span></label>
+                <label class="cust-label">Phone</label>
                 <input type="text" formControlName="contactPhone" class="form-control"
                   [class.error]="customerForm.get('contactPhone')?.touched && customerForm.get('contactPhone')?.invalid"
-                  placeholder="Phone" />
+                  placeholder="Phone (optional)" />
                 <span class="error-message" *ngIf="getError('contactPhone')">{{ getError('contactPhone') }}</span>
               </div>
               <div class="cust-field-row">

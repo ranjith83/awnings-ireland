@@ -491,7 +491,7 @@ export class QuickCalculatorComponent implements OnInit, OnDestroy {
       },
       error: error => {
         const message = operationStage === 'customer'
-          ? 'Failed to create customer.'
+          ? (error?.message?.includes('already exists') ? error.message : 'Failed to create customer.')
           : operationStage === 'workflow'
             ? (error?.message || 'Failed to create or load workflow.')
             : 'Customer and workflow are linked, but saving the quote failed. Select them and try again.';

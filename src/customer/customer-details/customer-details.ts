@@ -406,7 +406,8 @@ export class CustomerDetails implements OnInit, OnDestroy {
 
     firstCtrl.setValidators(contactNameRequired ? [Validators.required] : []);
     lastCtrl.setValidators(contactNameRequired ? [Validators.required] : []);
-    phoneCtrl.setValidators(this.addNewContact ? [Validators.required] : []);
+    // Contact phone is optional, like the rest of the contact.
+    phoneCtrl.setValidators([]);
     emailCtrl.setValidators([Validators.email]);
 
     if (!contactNameRequired) {
@@ -418,6 +419,10 @@ export class CustomerDetails implements OnInit, OnDestroy {
     }
 
     [nameCtrl, firstCtrl, lastCtrl, phoneCtrl, emailCtrl].forEach(c => c.updateValueAndValidity({ emitEvent: false }));
+  }
+
+  private isDuplicateEmailError(error: Error): boolean {
+    return !!error?.message && error.message.includes('already exists');
   }
 
   onSalespersonChange(): void {
@@ -438,10 +443,6 @@ export class CustomerDetails implements OnInit, OnDestroy {
 
   onSubmit(): void {
     this.customerForm.markAllAsTouched();
-    if (this.modalModeSubject.value === 'add' && !this.addNewContact) {
-      this.notificationService.error('Please select the contact');
-      return;
-    }
     if (this.customerForm.invalid) {
       return;
     }
@@ -483,10 +484,11 @@ export class CustomerDetails implements OnInit, OnDestroy {
       eircode: formValue.eircode,
       assignedSalespersonId: formValue.assignedSalespersonId,
       assignedSalespersonName: formValue.assignedSalespersonName,
-      contacts: (formValue.contactFirstName || formValue.contactLastName) ? [{
+      // Contact is optional: only sent when "Add New Contact" is ticked.
+      contacts: (this.addNewContact && (formValue.contactFirstName || formValue.contactLastName)) ? [{
         firstName: formValue.contactFirstName,
         lastName: formValue.contactLastName,
-        phone: formValue.contactPhone,
+        ...(formValue.contactPhone?.trim() ? { phone: formValue.contactPhone.trim() } : {}),
         ...(formValue.contactEmail?.trim() ? { email: formValue.contactEmail.trim() } : {})
       }] : []
     };
@@ -526,7 +528,9 @@ export class CustomerDetails implements OnInit, OnDestroy {
     ).subscribe({
       error: (error: Error) => {
         console.error('Error adding customer:', error);
-        this.notificationService.error('Failed to add customer. Please try again.');
+        this.notificationService.error(this.isDuplicateEmailError(error)
+          ? error.message
+          : 'Failed to add customer. Please try again.');
         this.isLoadingSubject.next(false);
       }
     });
@@ -594,11 +598,11 @@ export class CustomerDetails implements OnInit, OnDestroy {
 
         if (this.addNewContact) {
           const contactData = {
-            customerID: this.currentCustomerId!,
+            companyId: this.currentCustomerId!,
             firstName: formValue.contactFirstName,
             lastName: formValue.contactLastName,
-            phone: formValue.contactPhone,
-            email: formValue.contactEmail
+            phone: formValue.contactPhone?.trim() || undefined,
+            email: formValue.contactEmail?.trim() || undefined
           };
           const contactCall = this.currentContactId
             ? this.customerService.updateContact(this.currentContactId, contactData)
@@ -623,7 +627,9 @@ export class CustomerDetails implements OnInit, OnDestroy {
     ).subscribe({
       error: (error: Error) => {
         console.error('Error updating customer:', error);
-        this.notificationService.error('Failed to update customer. Please try again.');
+        this.notificationService.error(this.isDuplicateEmailError(error)
+          ? error.message
+          : 'Failed to update customer. Please try again.');
         this.isLoadingSubject.next(false);
       }
     });
