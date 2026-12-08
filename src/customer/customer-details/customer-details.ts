@@ -438,6 +438,10 @@ export class CustomerDetails implements OnInit, OnDestroy {
 
   onSubmit(): void {
     this.customerForm.markAllAsTouched();
+    if (this.modalModeSubject.value === 'add' && !this.addNewContact) {
+      this.notificationService.error('Please select the contact');
+      return;
+    }
     if (this.customerForm.invalid) {
       return;
     }
@@ -483,7 +487,7 @@ export class CustomerDetails implements OnInit, OnDestroy {
         firstName: formValue.contactFirstName,
         lastName: formValue.contactLastName,
         phone: formValue.contactPhone,
-        email: formValue.contactEmail
+        ...(formValue.contactEmail?.trim() ? { email: formValue.contactEmail.trim() } : {})
       }] : []
     };
 

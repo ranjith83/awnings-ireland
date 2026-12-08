@@ -93,7 +93,7 @@ export interface CustomerContactDto {
   firstName: string;
   lastName: string;
   phone: string;
-  email: string;
+  email?: string;
 }
 
 export interface CompanyDto {
