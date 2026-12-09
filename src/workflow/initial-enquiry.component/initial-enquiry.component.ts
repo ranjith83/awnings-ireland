@@ -13,6 +13,9 @@ import { EmailTaskService, EmailTask, SendTaskEmailPayload, SendDirectEmailPaylo
 import { SignatureService, UserSignatureDto } from '../../service/signature.service';
 import { PdfGenerationService, QuotePdfData } from '../../service/pdf-generation.service';
 import { InboxNotificationService } from '../../service/inbox-notification.service';
+import { CreateQuoteService, QuoteDto } from '../../service/create-quote.service';
+import { Customer, CustomerService } from '../../service/customer-service';
+import { QUOTE_VAT_RATE } from '../quote.constants';
 
 export interface CustomerEmailRow {
   taskId: number; subject: string; fromEmail: string; fromName: string;
@@ -180,6 +183,14 @@ export class InitialEnquiryComponent implements OnInit, OnDestroy {
   isGeneratingSiteVisitPdf$      = new BehaviorSubject<boolean>(false);
   private siteVisitPdfBase64: string | null = null;
 
+  // ── Workflow quote + product brochure attachments ─────────────────────────
+  /** Most recent quote for this workflow (final preferred over draft). */
+  latestQuote: QuoteDto | null = null;
+  workflowProductId: number | null = null;
+  attachQuoteInEmail    = true;
+  attachBrochureInEmail = true;
+  private customerAddress = ''; private customerCity = ''; private customerPostalCode = '';
+
   // ── Delete enquiry modal ───────────────────────────────────────────────────
   showDeleteModal     = false;
   deletingEnquiry: InitialEnquiryDto | null = null;
@@ -241,7 +252,9 @@ export class InitialEnquiryComponent implements OnInit, OnDestroy {
     private http: HttpClient,
     private cdr: ChangeDetectorRef,
     private pdfGenerationService: PdfGenerationService,
-    private inboxNotif: InboxNotificationService) {}
+    private inboxNotif: InboxNotificationService,
+    private createQuoteService: CreateQuoteService,
+    private customerService: CustomerService) {}
 
   ngOnInit() {
     this.loadUserSignatures();
@@ -477,6 +490,82 @@ export class InitialEnquiryComponent implements OnInit, OnDestroy {
     if (this.workflowId) this.loadEnquiries(this.workflowId);
     if (this.customerId) this.loadCustomerEmails(this.customerId);
     if (this.customerId && this.workflowId) this.loadProductName(this.customerId, this.workflowId);
+    if (this.workflowId) this.loadLatestQuote(this.workflowId);
+    if (this.customerId) this.loadCustomerAddress(this.customerId);
+  }
+
+  private loadLatestQuote(workflowId: number): void {
+    this.createQuoteService.getQuotesByWorkflowId(workflowId)
+      .pipe(takeUntil(this.destroy$), catchError(() => of([] as QuoteDto[])))
+      .subscribe(quotes => {
+        // Newest quote wins (draft or final), so a quote just created from
+        // Instant Quote is the one offered for attachment.
+        const stamp = (q: QuoteDto) => new Date(q.updatedAt ?? q.createdAt).getTime();
+        this.latestQuote = [...quotes].sort((a, b) => stamp(b) - stamp(a))[0] ?? null;
+        this.cdr.markForCheck();
+      });
+  }
+
+  /** Instant Quote saved a quote — refresh so "Attach quote" picks it up. */
+  onInstantQuoteLinked(workflowId: number): void {
+    if (workflowId !== this.workflowId) return;
+    this.attachQuoteInEmail = true;
+    this.loadLatestQuote(workflowId);
+  }
+
+  private loadCustomerAddress(customerId: number): void {
+    this.customerService.getCustomerById(customerId)
+      .pipe(takeUntil(this.destroy$), catchError(() => of(null)))
+      .subscribe((customer: Customer | null) => {
+        if (!customer) return;
+        this.customerAddress    = [customer.address1, customer.address2, customer.address3].filter(Boolean).join(', ');
+        this.customerCity       = customer.county  || '';
+        this.customerPostalCode = customer.eircode || '';
+      });
+  }
+
+  /** Display reference for the latest quote, e.g. "1042" from "DRAFT-QUOTE-1042". */
+  get latestQuoteRef(): string {
+    return this.latestQuote?.quoteNumber.replace(/^(?:DRAFT-|FINAL-)?QUOTE-/i, '') ?? '';
+  }
+
+  private async buildLatestQuotePdfAttachment(): Promise<PendingAttachment | null> {
+    const q = this.latestQuote;
+    if (!q) return null;
+    const items = q.quoteItems ?? [];
+    const subtotal = items.reduce((s, i) => s + i.quantity * i.unitPrice, 0);
+    const toDate = (d: string | Date) => typeof d === 'string' ? d.split('T')[0] : d.toISOString().split('T')[0];
+    const ref = this.latestQuoteRef;
+    const base64 = await this.pdfGenerationService.generateQuotePdfAsBase64({
+      quoteNumber:        ref,
+      fileNamePrefix:     'Quote',
+      quoteDate:          toDate(q.quoteDate),
+      expiryDate:         toDate(q.followUpDate),
+      customerName:       this.customerName || 'Customer',
+      customerAddress:    this.customerAddress,
+      customerCity:       this.customerCity,
+      customerPostalCode: this.customerPostalCode,
+      reference:          this.productName || 'Awning Quote',
+      items: items.map(i => ({
+        description: i.description,
+        quantity:    i.quantity,
+        unitPrice:   i.unitPrice,
+        tax:         i.taxRate || QUOTE_VAT_RATE,
+        amount:      i.quantity * i.unitPrice * (1 - (i.discountPercentage || 0) / 100)
+      })),
+      subtotal,
+      discount:  q.discountAmount > 0 ? q.discountAmount : undefined,
+      totalTax:  q.taxAmount,
+      taxRate:   items[0]?.taxRate || QUOTE_VAT_RATE,
+      total:     q.totalAmount,
+      terms:     'Quote Valid for 60 days from date of issue.\nPrices based on site survey.'
+    });
+    return {
+      fileName:      `Quote_${ref}_${(this.customerName || 'Customer').replace(/\s+/g, '_')}.pdf`,
+      contentType:   'application/pdf',
+      base64Content: base64,
+      sizeBytes:     Math.round(base64.length * 0.75)
+    };
   }
 
   loadProductName(customerId: number, workflowId: number): void {
@@ -485,6 +574,7 @@ export class InitialEnquiryComponent implements OnInit, OnDestroy {
       .subscribe(workflows => {
         const match = workflows.find((w: any) => w.workflowId === workflowId) ?? workflows[0];
         if (match?.productName) this.productName = match.productName;
+        this.workflowProductId = match?.productId ?? null;
         this.applyTemplateToEnquiryForm();
         this.cdr.markForCheck();
       });
@@ -603,6 +693,19 @@ Showroom: Unit 2, 52 Bracken Road, Sandyford, Dublin 18, D18 XF83`;
       }
     }
 
+    // Attach the workflow's latest quote + product brochure when an email will go out.
+    const willSendEmail = !!pendingTaskId || (this.sendEmailOnAdd && !!this.newEmail.trim());
+    let quoteAttachment: PendingAttachment | null = null;
+    if (willSendEmail && this.attachQuoteInEmail && this.latestQuote) {
+      try {
+        quoteAttachment = await this.buildLatestQuotePdfAttachment();
+      } catch {
+        this.showError('Could not generate the quote PDF. Proceeding without it.');
+      }
+    }
+    const brochureProductIds = willSendEmail && this.attachBrochureInEmail && this.workflowProductId
+      ? [this.workflowProductId] : undefined;
+
     const imagesJson = this.pendingAttachments.length
       ? JSON.stringify(this.pendingAttachments.map(a => ({
           fileName: a.fileName, contentType: a.contentType,
@@ -622,6 +725,7 @@ Showroom: Unit 2, 52 Bracken Road, Sandyford, Dublin 18, D18 XF83`;
     const svFileName      = `SiteVisitQuote_${this.customerName.replace(/\s+/g, '_')}.pdf`;
     const attachsToSend: PendingAttachment[] = [
       ...this.pendingAttachments,
+      ...(quoteAttachment ? [quoteAttachment] : []),
       ...(svBase64 ? [{ fileName: svFileName, contentType: 'application/pdf',
                         base64Content: svBase64, sizeBytes: Math.round(svBase64.length * 0.75) }]
                    : [])
@@ -658,14 +762,16 @@ Showroom: Unit 2, 52 Bracken Road, Sandyford, Dublin 18, D18 XF83`;
               body,
               attachments: attachsToSend.length
                 ? attachsToSend.map(a => ({ fileName: a.fileName, base64Content: a.base64Content, contentType: a.contentType }))
-                : undefined
+                : undefined,
+              attachBrochure: !!brochureProductIds,
+              productIds:     brochureProductIds
             }).pipe(takeUntil(this.destroy$)).subscribe({
               next: () => { this.inboxNotif.loadItems(); this.showSuccess('Reply email sent to customer!'); },
               error: () => this.showError('Enquiry saved, but the reply email could not be sent.')
             });
           } else if (shouldSend && emailToSend) {
             this.dispatchDirectEmail(emailToSend, `Re: Initial Enquiry – ${this.customerName}`,
-              this.buildEmailBody(commentsToSend, signatureToSend), attachsToSend);
+              this.buildEmailBody(commentsToSend, signatureToSend), attachsToSend, undefined, brochureProductIds);
           }
         },
         error: () => this.showError('Failed to add enquiry.')
@@ -994,14 +1100,15 @@ Showroom: Unit 2, 52 Bracken Road, Sandyford, Dublin 18, D18 XF83`;
   }
 
   private dispatchDirectEmail(toEmail: string, subject: string, body: string,
-      attachments: PendingAttachment[] = [], onSuccess?: () => void) {
+      attachments: PendingAttachment[] = [], onSuccess?: () => void, brochureProductIds?: number[]) {
     if (!toEmail?.trim()) { onSuccess?.(); return; }
     const payload: SendDirectEmailPayload = {
       toEmail, subject, body,
       attachments: attachments.length
         ? attachments.map(a => ({ fileName: a.fileName, base64Content: a.base64Content, contentType: a.contentType }))
         : undefined,
-      attachBrochure: false
+      attachBrochure: !!brochureProductIds?.length,
+      productIds:     brochureProductIds
     };
     this.isSendingEmail$.next(true);
     this.emailTaskService.sendDirectEmail(payload)

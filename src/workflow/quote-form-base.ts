@@ -26,6 +26,8 @@ import {
   ADDON_ITEM_IDS, ADDON_SLOT, ADDON_SLOT_ORDER, AddonSlot,
   CORROSION_PROTECTION_MULTIPLIER, QUOTE_BRACKET_ID_OFFSET, QUOTE_ELECTRICIAN_PRICE, QUOTE_VAT_RATE,
   QUOTE_SUPPLY_ONLY_VAT_RATE, QUOTE_OVER_50KM_PRICE,
+  QUOTE_DELIVERY_FEE, QUOTE_DELIVERY_FEE_DESCRIPTION, QUOTE_DELIVERY_FEE_PATTERN,
+  QUOTE_NON_EXTRAS_PATTERN, formatCmAsMetres,
 } from './quote.constants';
 
 export interface QuoteItemDisplay {
@@ -678,8 +680,10 @@ export abstract class QuoteFormBase implements OnDestroy {
 
   protected generateFirstLineItem() {
     if (!this.enteredWidthCm || !this.selectedAwning || !this.selectedProductName) return;
-    const widthM      = (this.enteredWidthCm / 100).toFixed(2).replace(/\.?0+$/, '') + 'm';
-    const projectionM = (this.selectedAwning  / 100).toFixed(0) + 'm';
+    const widthM      = formatCmAsMetres(this.enteredWidthCm);
+    // Keep decimals (150cm → "1.5m"): the size is parsed back from this text
+    // when the quote is reopened, so rounding would reprice it at the wrong projection.
+    const projectionM = formatCmAsMetres(this.selectedAwning);
     const suffix      = (this.installationFee && this.installationFee > 0) ? 'Supply & Fit' : 'Supply Only';
     this.quoteFormSupplyFitIncluded = suffix === 'Supply & Fit';
     const description = `${this.selectedProductName} closed cassette awning ${widthM} wide x ${projectionM} projection ${suffix}`;
@@ -1277,10 +1281,50 @@ export abstract class QuoteFormBase implements OnDestroy {
     this.includeElectrician = items.some(item => /qualified electrician/i.test(item.description));
     const baseItem = items.find(item => /\bwide x\b/i.test(item.description));
     const extraItem = items.find(item => !item.productItemId && item !== baseItem &&
-      !/^(corrosion protection|travel surcharge|electric connection)/i.test(item.description));
+      !QUOTE_NON_EXTRAS_PATTERN.test(item.description.trim()));
     this.extrasDescription = extraItem?.description ?? '';
     this.extrasPrice = extraItem?.unitPrice ?? 0;
     this.cdr.markForCheck();
+  }
+
+  /**
+   * Every quote carries exactly one "Delivery Fee" line (Create Quote, Final Quote,
+   * Invoice and Instant Quote all apply this). Also drops a separate "Installation Fee"
+   * line when the awning line is already Supply & Fit (the fee is inside that price).
+   */
+  protected ensureDefaultDeliveryFee(): void {
+    const currentItems = this.quoteItemsSubject$.value;
+    const baseItem = currentItems.find(item => /\bwide x\b/i.test(item.description));
+    const supplyFitIncluded = /\bsupply\s*&\s*fit\b/i.test(baseItem?.description ?? '');
+    const installationFeePattern = /^installation fee$/i;
+    const items: QuoteItemDisplay[] = [];
+    let hasDeliveryFee = false;
+    let hasInstallationFee = false;
+
+    for (const item of currentItems) {
+      const description = item.description.trim();
+      if (QUOTE_DELIVERY_FEE_PATTERN.test(description)) {
+        if (hasDeliveryFee) continue;
+        hasDeliveryFee = true;
+      }
+      if (installationFeePattern.test(description)) {
+        if (supplyFitIncluded || hasInstallationFee) continue;
+        hasInstallationFee = true;
+      }
+      items.push(item);
+    }
+
+    if (!hasDeliveryFee) {
+      items.push({
+        description: QUOTE_DELIVERY_FEE_DESCRIPTION,
+        quantity: 1,
+        unitPrice: QUOTE_DELIVERY_FEE,
+        taxRate: this.vatRate,
+        discountPercentage: 0,
+        amount: this.calculateAmount(1, QUOTE_DELIVERY_FEE, this.vatRate, 0)
+      });
+    }
+    this.quoteItemsSubject$.next(items);
   }
 
   protected calculateAmount(qty: number, price: number, _taxRate: number, discPct: number): number {

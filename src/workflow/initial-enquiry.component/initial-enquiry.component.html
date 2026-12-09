@@ -198,10 +198,21 @@
         </span>
 
         <div class="form-footer-actions">
+          <label class="checkbox-label checkbox-label--sm" *ngIf="latestQuote"
+            [title]="'Attach quote ' + latestQuoteRef + ' as a PDF'">
+            <input type="checkbox" [(ngModel)]="attachQuoteInEmail"
+              [disabled]="(isSaving$ | async) === true" />
+            <span>Attach quote</span>
+          </label>
+          <label class="checkbox-label checkbox-label--sm" *ngIf="workflowProductId">
+            <input type="checkbox" [(ngModel)]="attachBrochureInEmail"
+              [disabled]="(isSaving$ | async) === true" />
+            <span>Attach brochure</span>
+          </label>
           <label class="checkbox-label checkbox-label--sm">
             <input type="checkbox" [(ngModel)]="includeSiteVisitInEmail"
               [disabled]="(isSaving$ | async) === true" />
-            <span>Include quote in email</span>
+            <span>Include Over 50 Km quote</span>
           </label>
           <button type="button" class="btn-over50km"
             (click)="generateSiteVisitQuotePdf()"
@@ -298,6 +309,7 @@
   [workflowId]="workflowId"
   [customerName]="customerName"
   [customerEmail]="customerEmail"
+  (quoteLinked)="onInstantQuoteLinked($event)"
   (closeCalculator)="showQuickCalculator = false"></app-quick-calculator>
 
 

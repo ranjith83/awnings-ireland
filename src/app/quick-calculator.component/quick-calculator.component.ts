@@ -1,7 +1,7 @@
 import { Component, HostListener, OnDestroy, OnInit, Output, EventEmitter, Input } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { BehaviorSubject, Observable, Subject, combineLatest, takeUntil, tap, catchError, of, switchMap, throwError, finalize } from 'rxjs';
+import { BehaviorSubject, Observable, Subject, combineLatest, forkJoin, takeUntil, tap, catchError, of, switchMap, throwError, finalize } from 'rxjs';
 import { map } from 'rxjs/operators';
 
 import {
@@ -20,12 +20,16 @@ import {
 import { PdfGenerationService, QuotePdfData } from '../../service/pdf-generation.service';
 import { OptionLookupService, OptionLookupDto } from '../../service/option-lookup.service';
 import { NotificationService } from '../../service/notification.service';
-import { CreateQuoteDto, CreateQuoteService } from '../../service/create-quote.service';
-import { CORROSION_PROTECTION_MULTIPLIER } from '../../workflow/quote.constants';
+import { CreateQuoteDto, CreateQuoteService, ProductItemType } from '../../service/create-quote.service';
+import {
+  CORROSION_PROTECTION_MULTIPLIER, QUOTE_DELIVERY_FEE, QUOTE_DELIVERY_FEE_DESCRIPTION, QUOTE_DELIVERY_FEE_PATTERN,
+  QUOTE_ELECTRICIAN_PRICE, QUOTE_OVER_50KM_PRICE, QUOTE_SUPPLY_ONLY_VAT_RATE, QUOTE_VAT_RATE, formatCmAsMetres
+} from '../../workflow/quote.constants';
 import { Customer, CustomerMainViewDto, CustomerService } from '../../service/customer-service';
 
 interface CalculatorItem {
   id?:                number;   // addon slot marker (same as create-quote)
+  productItemId?:     number;   // ProductItemType — lets Create Quote restore addon selections
   description:        string;
   quantity:           number;
   unitPrice:          number;
@@ -60,6 +64,8 @@ interface SavedQuote {
 })
 export class QuickCalculatorComponent implements OnInit, OnDestroy {
   @Output() closeCalculator = new EventEmitter<void>();
+  /** Emits the workflowId a quote was just saved against. */
+  @Output() quoteLinked = new EventEmitter<number>();
   @Input() customerName = '';
   @Input() customerId: number | null = null;
   @Input() workflowId: number | null = null;
@@ -133,9 +139,15 @@ export class QuickCalculatorComponent implements OnInit, OnDestroy {
   selectedLightingCassette: string  = '';
   selectedControl:          string  = '';
   includeElectrician:       boolean = false;
-  electricianPrice:         number  = 280.00;
+  electricianPrice:         number  = QUOTE_ELECTRICIAN_PRICE;
   installationFee:          number  = 0;
-  vatRate:                  number  = 13.5;
+
+  /** Same rule as Create Quote: 13.5% when supplied & fitted, 23% for supply only. */
+  get vatRate(): number {
+    const items = this.calculatorItemsSubject$.value;
+    const supplyAndFit = this.installationFee > 0 || /supply & fit/i.test(items[0]?.description ?? '');
+    return supplyAndFit ? QUOTE_VAT_RATE : QUOTE_SUPPLY_ONLY_VAT_RATE;
+  }
 
   // Extras (free-text)
   extrasDescription: string = '';
@@ -256,13 +268,8 @@ export class QuickCalculatorComponent implements OnInit, OnDestroy {
         (sum, i) => sum + i.quantity * i.unitPrice * (i.discountPercentage / 100), 0))
     );
 
-    this.quoteDiscount$ = combineLatest([this.subtotal$, this.itemDiscount$]).pipe(
-      map(([subtotal, itemDisc]) => {
-        const base = subtotal - itemDisc;
-        if (!this.discountType || this.discountValue <= 0) return 0;
-        if (this.discountType === 'Percentage') return base * (this.discountValue / 100);
-        return Math.min(this.discountValue, base);
-      })
+    this.quoteDiscount$ = this.subtotal$.pipe(
+      map(subtotal => this.calcQuoteDiscount(subtotal, this.discountType, this.discountValue))
     );
 
     this.totalTax$ = combineLatest([this.calculatorItems$, this.itemDiscount$, this.subtotal$, this.quoteDiscount$]).pipe(
@@ -338,8 +345,56 @@ export class QuickCalculatorComponent implements OnInit, OnDestroy {
           } else if (workflows.length === 1) {
             this.selectedWorkflowId = workflows[0].workflowId;
           }
+          this.onWorkflowSelect();
         },
         error: () => this.notificationService.error('Failed to load customer workflows.')
+      });
+  }
+
+  /**
+   * Prefills supplier / product type / product from the selected workflow so the
+   * calculator prices the same product the workflow (and Create Quote) uses.
+   * Skipped once items have been added, so a workflow switch never wipes work.
+   */
+  onWorkflowSelect() {
+    if (this.calculatorItemsSubject$.value.length) return;
+    const workflow = this.customerWorkflows.find(w => w.workflowId === this.selectedWorkflowId);
+    if (workflow) this.applyWorkflowProduct(workflow);
+  }
+
+  private applyWorkflowProduct(workflow: WorkflowDto) {
+    const { supplierId, productTypeId, productId } = workflow;
+    if (!supplierId || !productTypeId || !productId) return;
+    if (this.selectedSupplierId === supplierId &&
+        this.selectedProductTypeId === productTypeId &&
+        this.selectedProductId === productId) return;
+
+    this.selectedSupplierId    = supplierId;
+    this.selectedProductTypeId = null;
+    this.selectedProductId     = null;
+    this.selectedProductName   = '';
+    this.productTypesSubject$.next([]);
+    this.productsSubject$.next([]);
+    this.resetCalculator();
+
+    forkJoin([
+      this.workflowService.getAllProductTypesForSupplier(supplierId).pipe(catchError(() => of([]))),
+      this.workflowService.getAllProductsBySupplier(supplierId, productTypeId).pipe(catchError(() => of([])))
+    ])
+      .pipe(takeUntil(this.destroy$))
+      .subscribe({
+        next: ([types, products]) => {
+          // User picked something else while loading — don't overwrite it.
+          if (this.selectedSupplierId !== supplierId || this.selectedProductTypeId !== null) return;
+          this.productTypesSubject$.next(types);
+          this.productsSubject$.next(products);
+          if (!types.some(t => t.productTypeId === productTypeId)) return;
+          this.selectedProductTypeId = productTypeId;
+          if (!products.some(p => p.productId === productId)) return;
+          this.selectedProductId = productId;
+          this.onProductChange();
+        },
+        error: () => this.notificationService.error('Failed to load the workflow product.')
       });
   }
 
@@ -431,6 +486,7 @@ export class QuickCalculatorComponent implements OnInit, OnDestroy {
       return;
     }
 
+    this.ensureDefaultDeliveryFee();
     this.isSavingLinkedQuote = true;
     let operationStage = 'customer';
     const shouldCreateWorkflow = this.isAddingCustomer || this.selectedWorkflowId === this.createWorkflowOption;
@@ -488,6 +544,9 @@ export class QuickCalculatorComponent implements OnInit, OnDestroy {
     ).subscribe({
       next: quote => {
         this.notificationService.success(`Quote ${quote.quoteNumber} saved and linked to ${this.customerName || 'the customer'}.`);
+        if (this.selectedWorkflowId && this.selectedWorkflowId !== this.createWorkflowOption) {
+          this.quoteLinked.emit(this.selectedWorkflowId);
+        }
       },
       error: error => {
         const message = operationStage === 'customer'
@@ -517,7 +576,8 @@ export class QuickCalculatorComponent implements OnInit, OnDestroy {
         quantity: item.quantity,
         unitPrice: item.unitPrice,
         taxRate: item.taxRate,
-        discountPercentage: item.discountPercentage
+        discountPercentage: item.discountPercentage,
+        productItemId: item.productItemId
       }))
     };
   }
@@ -601,13 +661,13 @@ export class QuickCalculatorComponent implements OnInit, OnDestroy {
       .subscribe();
   }
 
+  /** Rounds UP to the next standard width — same as Create Quote. */
   private resolveCeilingWidth(entered: number | null): number | null {
     if (!entered || entered <= 0) return null;
     const widths = this._standardWidths;
     if (!widths.length) return null;
     const sorted = [...widths].sort((a, b) => a - b);
-    const floor = [...sorted].reverse().find(w => w <= entered);
-    return floor ?? null;
+    return sorted.find(w => w >= entered) ?? null;
   }
 
   private loadProductAddons() {
@@ -794,6 +854,7 @@ export class QuickCalculatorComponent implements OnInit, OnDestroy {
     if (this.includeShadeplus)    this.onShadeplusChange();
     if (this.includeValanceStyle) this.onValanceStyleChange();
     if (this.includeWallSealing)  this.onWallSealingChange();
+    if (this.selectedFrameColourId !== null) this.onFrameColourChange();
   }
 
   onAwningChange() {
@@ -834,7 +895,8 @@ export class QuickCalculatorComponent implements OnInit, OnDestroy {
   private generateFirstLineItem() {
     if (!this.enteredWidthCm || !this.selectedAwning || !this.selectedProductName) return;
     const widthM      = (this.enteredWidthCm / 100).toFixed(2).replace(/\.?0+$/, '') + 'm';
-    const projectionM = (this.selectedAwning  / 100).toFixed(0) + 'm';
+    // Keep decimals (150cm → "1.5m") — Create Quote parses the size back from this text.
+    const projectionM = formatCmAsMetres(this.selectedAwning);
     const suffix      = this.installationFee > 0 ? 'Supply & Fit' : 'Supply Only';
     const description = `${this.selectedProductName} closed cassette awning ${widthM} wide x ${projectionM} projection ${suffix}`;
     const unitPrice   = this.calculatedPrice + (this.installationFee || 0);
@@ -845,6 +907,21 @@ export class QuickCalculatorComponent implements OnInit, OnDestroy {
     } else {
       this.calculatorItemsSubject$.next([item, ...current]);
     }
+    this.ensureDefaultDeliveryFee();
+  }
+
+  /**
+   * Create Quote always carries one "Delivery Fee" line (and re-adds it when a
+   * linked quote is opened), so the calculator must too or totals won't match.
+   */
+  private ensureDefaultDeliveryFee() {
+    const items = this.calculatorItemsSubject$.value;
+    if (!items.some(i => i.description.includes('wide x'))) return;
+    if (items.some(i => QUOTE_DELIVERY_FEE_PATTERN.test(i.description.trim()))) return;
+    this.calculatorItemsSubject$.next([
+      ...items,
+      this.makeItem(QUOTE_DELIVERY_FEE_DESCRIPTION, 1, QUOTE_DELIVERY_FEE)
+    ]);
   }
 
   // ── Bracket multi-select ──────────────────────────────────────────────────
@@ -890,7 +967,8 @@ export class QuickCalculatorComponent implements OnInit, OnDestroy {
     let insertIdx = 1;
     selected.forEach(b => {
       const price = b.isPriceIgnored ? 0 : b.price;
-      const item = this.makeItem(b.bracketName, 1, price, 200000 + b.bracketId);
+      const item = this.makeItem(this.stripSurchargePrefix(b.bracketName), 1, price, 200000 + b.bracketId);
+      item.productItemId = ProductItemType.Brackets;
       items.splice(insertIdx, 0, item);
       insertIdx++;
     });
@@ -918,7 +996,7 @@ export class QuickCalculatorComponent implements OnInit, OnDestroy {
   onLightingCassetteChange() {
     if (!this.selectedLightingCassette) { this.removeAddonItem('lighting'); return; }
     const c = this.lightingCassettesSubject$.value.find(x => x.lightingId.toString() === this.selectedLightingCassette);
-    if (c) this.addOrUpdateAddonItem('lighting', this.makeItem(c.description, 1, c.price, this.getAddonItemId('lighting')));
+    if (c) this.addOrUpdateAddonItem('lighting', this.makeItem(this.stripSurchargePrefix(c.description), 1, c.price, this.getAddonItemId('lighting')));
   }
 
   onControlChange() {
@@ -936,6 +1014,9 @@ export class QuickCalculatorComponent implements OnInit, OnDestroy {
   onInstallationFeeChange() {
     this.removeAddonItem('installation');
     this.generateFirstLineItem();
+    // Supply-only ↔ supply & fit changes the VAT rate for every line (as in Create Quote)
+    const rate = this.vatRate;
+    this.calculatorItemsSubject$.next(this.calculatorItemsSubject$.value.map(i => ({ ...i, taxRate: rate })));
   }
 
   onExtrasChange() {
@@ -1139,7 +1220,7 @@ export class QuickCalculatorComponent implements OnInit, OnDestroy {
   onOver50KmChange() {
     if (!this.over50Km) { this.removeAddonItem('over50km'); return; }
     this.addOrUpdateAddonItem('over50km',
-      this.makeItem('Travel Surcharge - Over 50km', 1, 350, this.getAddonItemId('over50km')));
+      this.makeItem('Travel Surcharge - Over 50km', 1, QUOTE_OVER_50KM_PRICE, this.getAddonItemId('over50km')));
   }
 
   onFabricCodeChange() {
@@ -1208,12 +1289,7 @@ export class QuickCalculatorComponent implements OnInit, OnDestroy {
     const subtotal = items.reduce((s, i) => s + i.quantity * i.unitPrice, 0);
     const itemDisc = items.reduce((s, i) => s + i.quantity * i.unitPrice * (i.discountPercentage / 100), 0);
     const base     = subtotal - itemDisc;
-    let quoteDisc  = 0;
-    if (this.discountType && this.discountValue > 0) {
-      quoteDisc = this.discountType === 'Percentage'
-        ? base * (this.discountValue / 100)
-        : Math.min(this.discountValue, base);
-    }
+    const quoteDisc = this.calcQuoteDiscount(subtotal, this.discountType, this.discountValue);
     const itemTax = items.reduce((s, i) => {
       const line = i.quantity * i.unitPrice * (1 - i.discountPercentage / 100);
       return s + line * (i.taxRate / 100);
@@ -1312,6 +1388,25 @@ export class QuickCalculatorComponent implements OnInit, OnDestroy {
              amount: unitPrice * quantity };
   }
 
+  /** Quote-level discount — same formula as Create Quote and the backend (QuoteService). */
+  private calcQuoteDiscount(subtotal: number, discountType: string, discountValue: number): number {
+    if (!discountType || discountValue <= 0) return 0;
+    if (discountType === 'Percentage') return subtotal * (discountValue / 100);
+    if (discountType === 'Fixed')      return discountValue;
+    return 0;
+  }
+
+  /** Maps an addon slot to the ProductItemType Create Quote uses to restore selections. */
+  private getAddonProductItemId(type: string): number | undefined {
+    const slotMap: { [k: string]: ProductItemType } = {
+      motor: ProductItemType.Motors, valance: ProductItemType.Valance, ral: ProductItemType.NonStandardRals,
+      shadeplus: ProductItemType.ShadePlus, lighting: ProductItemType.LightingCassettes,
+      wallsealing: ProductItemType.WallSealingProfile, control: ProductItemType.Controls,
+      heater: ProductItemType.Heaters, framecolour: ProductItemType.FrameColour
+    };
+    return slotMap[type];
+  }
+
   private calcItemAmount(item: CalculatorItem): number {
     const gross = item.quantity * item.unitPrice;
     const disc  = gross * (item.discountPercentage / 100);
@@ -1330,6 +1425,7 @@ export class QuickCalculatorComponent implements OnInit, OnDestroy {
   }
 
   private addOrUpdateAddonItem(type: string, item: CalculatorItem) {
+    item.productItemId = this.getAddonProductItemId(type);
     const items = this.calculatorItemsSubject$.value;
     const idx   = items.findIndex(i => i.id === item.id);
     if (idx !== -1) { items[idx] = item; }
@@ -1387,10 +1483,7 @@ export class QuickCalculatorComponent implements OnInit, OnDestroy {
     const subtotal = items.reduce((s, i) => s + i.quantity * i.unitPrice, 0);
     const itemDisc = items.reduce((s, i) => s + i.quantity * i.unitPrice * (i.discountPercentage / 100), 0);
     const base = subtotal - itemDisc;
-    let quoteDisc = 0;
-    if (discountType && discountValue > 0) {
-      quoteDisc = discountType === 'Percentage' ? base * (discountValue / 100) : Math.min(discountValue, base);
-    }
+    const quoteDisc = this.calcQuoteDiscount(subtotal, discountType, discountValue);
     const itemTax = items.reduce((s, i) => {
       return s + i.quantity * i.unitPrice * (1 - i.discountPercentage / 100) * (i.taxRate / 100);
     }, 0);

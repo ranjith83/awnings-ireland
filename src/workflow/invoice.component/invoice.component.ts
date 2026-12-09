@@ -45,7 +45,11 @@ interface InvoiceItemDisplay {
 
 import { NotificationService } from '../../service/notification.service';
 import { NavService } from '../../service/nav.service';
-import { CORROSION_PROTECTION_MULTIPLIER } from '../quote.constants';
+import {
+  CORROSION_PROTECTION_MULTIPLIER, QUOTE_DELIVERY_FEE, QUOTE_DELIVERY_FEE_DESCRIPTION,
+  QUOTE_DELIVERY_FEE_PATTERN, QUOTE_ELECTRICIAN_PRICE, QUOTE_OVER_50KM_PRICE,
+  QUOTE_SUPPLY_ONLY_VAT_RATE, QUOTE_VAT_RATE, formatCmAsMetres, parseAwningDimensions
+} from '../quote.constants';
 @Component({
   selector: 'app-invoice',
   standalone: true,
@@ -159,9 +163,14 @@ export class InvoiceComponent implements OnInit, OnDestroy {
   selectedLightingCassette: string = '';
   selectedControl: string = '';
   includeElectrician: boolean = false;
-  electricianPrice: number = 280.00;
+  electricianPrice: number = QUOTE_ELECTRICIAN_PRICE;
   installationFee: number = 0;
-  vatRate: number = 13.5;
+  /** Awning line from the source quote is "Supply & Fit" (fee is inside its price). */
+  private supplyFitIncluded = false;
+  /** Same rule as Create / Final Quote: 13.5% Supply & Fit, 23% Supply Only. */
+  get vatRate(): number {
+    return this.supplyFitIncluded || this.installationFee > 0 ? QUOTE_VAT_RATE : QUOTE_SUPPLY_ONLY_VAT_RATE;
+  }
   emailToCustomer: boolean = false;
 
   // RAL — dropdown: '' | 'standard' | 'nonstandard'
@@ -426,7 +435,14 @@ export class InvoiceComponent implements OnInit, OnDestroy {
       .pipe(
         takeUntil(this.destroy$),
         map(widths => widths.sort((a, b) => a - b)),
-        tap(widths => this.widthsSubject$.next(widths)),
+        tap(widths => {
+          this.widthsSubject$.next(widths);
+          // Quote may have loaded before the widths — finish restoring its pricing now.
+          if (this.selectedQuote && this.enteredWidthCm && !this.selectedWidthCm) {
+            this.selectedWidthCm = this.resolveCeilingWidth(this.enteredWidthCm);
+            this.restorePricingFromQuote();
+          }
+        }),
         catchError(error => {
           console.error('Error loading widths:', error);
           return of([]);
@@ -541,6 +557,8 @@ export class InvoiceComponent implements OnInit, OnDestroy {
   }
 
   private loadInvoiceItemsFromQuote(quote: QuoteDto) {
+    const baseItem = (quote.quoteItems || []).find(item => /\bwide x\b/i.test(item.description));
+    this.supplyFitIncluded = /\bsupply\s*&\s*fit\b/i.test(baseItem?.description ?? '');
     const items = quote.quoteItems.map(item => ({
       description: item.description,
       quantity: item.quantity,
@@ -550,29 +568,75 @@ export class InvoiceComponent implements OnInit, OnDestroy {
       unit: 'pcs',
       totalPrice: this.calculateItemTotal(item.quantity, item.unitPrice, item.taxRate, item.discountPercentage || 0)
     }));
-    
+
     this.invoiceItemsSubject$.next(items);
+    this.ensureDefaultDeliveryFee();
+  }
+
+  /**
+   * Same rule as Create / Final Quote: exactly one "Delivery Fee" line, and no
+   * separate "Installation Fee" line when the awning line is Supply & Fit.
+   */
+  private ensureDefaultDeliveryFee() {
+    const current = this.invoiceItemsSubject$.value;
+    if (!current.length) return;
+    const items: InvoiceItemDisplay[] = [];
+    let hasDeliveryFee = false;
+    let hasInstallationFee = false;
+    for (const item of current) {
+      const description = item.description.trim();
+      if (QUOTE_DELIVERY_FEE_PATTERN.test(description)) {
+        if (hasDeliveryFee) continue;
+        hasDeliveryFee = true;
+      }
+      if (/^installation fee$/i.test(description)) {
+        if (this.supplyFitIncluded || hasInstallationFee) continue;
+        hasInstallationFee = true;
+      }
+      items.push(item);
+    }
+    if (!hasDeliveryFee) {
+      items.push({
+        description: QUOTE_DELIVERY_FEE_DESCRIPTION, quantity: 1, unitPrice: QUOTE_DELIVERY_FEE,
+        taxRate: this.vatRate, discountPercentage: 0, unit: 'pcs',
+        totalPrice: this.calculateItemTotal(1, QUOTE_DELIVERY_FEE, this.vatRate, 0)
+      });
+    }
+    this.invoiceItemsSubject$.next(items);
+  }
+
+  /**
+   * Restores base price + installation fee from the quote's awning line, like Create
+   * Quote does: fee = Supply & Fit line price − base price for the size. Keeping
+   * calculatedPrice set means a later fee/size change rebuilds the line correctly.
+   */
+  private restorePricingFromQuote() {
+    const baseItem = this.invoiceItemsSubject$.value.find(i => /\bwide x\b/i.test(i.description));
+    if (!baseItem || !this.selectedModelId || !this.selectedWidthCm || !this.selectedAwning) return;
+    const quoteId = this.selectedQuoteId;
+    this.workflowService.getProjectionPriceForProduct(this.selectedModelId, this.selectedWidthCm, this.selectedAwning)
+      .pipe(takeUntil(this.destroy$), catchError(() => of(null)))
+      .subscribe(basePrice => {
+        if (basePrice == null || this.selectedQuoteId !== quoteId) return;
+        this.calculatedPrice = basePrice;
+        this.installationFee = this.supplyFitIncluded
+          ? Math.max(0, Math.round((baseItem.unitPrice - basePrice) * 100) / 100)
+          : 0;
+        this.cdr.markForCheck();
+      });
   }
 
   private presetSelectionsFromQuote(quote: QuoteDto) {
     if (quote.quoteItems && quote.quoteItems.length > 0) {
-      const firstItem = quote.quoteItems[0];
-      const description = firstItem.description;
-      
-      const widthMatch = description.match(/(\d+\.?\d*)m wide/);
-      const projectionMatch = description.match(/x (\d+)m projection/);
-      
-      if (widthMatch) {
-        const widthM = parseFloat(widthMatch[1]);
-        this.enteredWidthCm = Math.round(widthM * 100);
+      const baseItem = quote.quoteItems.find(item => /\bwide x\b/i.test(item.description));
+      const dimensions = baseItem ? parseAwningDimensions(baseItem.description) : null;
+      if (dimensions) {
+        this.enteredWidthCm  = dimensions.widthCm;
         this.selectedWidthCm = this.resolveCeilingWidth(this.enteredWidthCm);
+        this.selectedAwning  = dimensions.projectionCm;
+        this.restorePricingFromQuote();
       }
-      
-      if (projectionMatch) {
-        const projectionM = parseFloat(projectionMatch[1]);
-        this.selectedAwning = Math.round(projectionM * 100);
-      }
-      
+
       const brackets = this.bracketsSubject$.value;
       const motors = this.motorsSubject$.value;
       const heaters = this.heatersSubject$.value;
@@ -582,8 +646,11 @@ export class InvoiceComponent implements OnInit, OnDestroy {
         
         const desc = item.description.toLowerCase();
         
-        const bracket = brackets.find(b => desc.includes(b.bracketName.toLowerCase()));
-        if (bracket) this.selectedBrackets = [bracket.bracketName];
+        // Quote lines store bracket names without the "Surcharge for" prefix
+        const bracket = brackets.find(b => desc.includes(this.stripSurchargePrefix(b.bracketName).toLowerCase()));
+        if (bracket && !this.selectedBrackets.includes(bracket.bracketName)) {
+          this.selectedBrackets = [...this.selectedBrackets, bracket.bracketName];
+        }
         
         const motor = motors.find(m => desc.includes(m.description.toLowerCase()) || desc.includes('motor'));
         if (motor) this.selectedMotor = motor.motorId.toString();
@@ -595,15 +662,17 @@ export class InvoiceComponent implements OnInit, OnDestroy {
           this.includeElectrician = true;
           this.electricianPrice = item.unitPrice;
         }
-        
-        if (desc.includes('installation')) {
-          this.installationFee = item.unitPrice;
-        }
+        // Installation fee is restored by restorePricingFromQuote() from the
+        // Supply & Fit awning line (as in Create Quote), not from a text match.
       });
+      this.selectedWindSensor = quote.windSensorOption || '';
+      this.fabricCode         = quote.fabricCode       || '';
     }
   }
 
   private resetSelections() {
+    this.supplyFitIncluded = false;
+    this.calculatedPrice = 0;
     this.enteredWidthCm = null;
     this.selectedWidthCm = null;
     this.selectedAwning = null;
@@ -644,17 +713,13 @@ export class InvoiceComponent implements OnInit, OnDestroy {
     if (this.includeWallSealing)  this.onWallSealingChange();
   }
 
-  /** Returns the largest standard width <= enteredWidthCm (floor/tier pricing).
-   *  e.g. entered 256 with standards [250,300,350] → 250 tier → price 4639.
-   *  Falls back to the smallest standard width if entered is below all standards. */
+  /** Smallest standard width >= entered (rounds UP) — same as Create / Final Quote. */
   private resolveCeilingWidth(entered: number | null): number | null {
     if (!entered || entered <= 0) return null;
     const widths = this.widthsSubject$.value;
     if (!widths.length) return null;
     const sorted = [...widths].sort((a, b) => a - b);
-    const floor = [...sorted].reverse().find(w => w <= entered);
-    if (floor != null) return floor;
-    return sorted[0];
+    return sorted.find(w => w >= entered) ?? null;
   }
 
   onAwningChange() {
@@ -761,11 +826,14 @@ export class InvoiceComponent implements OnInit, OnDestroy {
     if (!this.enteredWidthCm || !this.selectedAwning || !this.selectedProductName) {
       return;
     }
-    // Display uses actual entered value; pricing used the ceiling width via calculatedPrice
-    const widthM = (this.enteredWidthCm / 100).toFixed(2).replace(/\.?0+$/, '') + 'm';
-    const projectionM = (this.selectedAwning / 100).toFixed(0) + 'm';
-    const description = `${this.selectedProductName} closed cassette awning ${widthM} wide x ${projectionM} projection`;
-    const unitPrice = this.calculatedPrice;
+    // Same line as Create / Final Quote: base price + installation fee, with the
+    // Supply & Fit / Supply Only suffix that drives the VAT rate.
+    const widthM = formatCmAsMetres(this.enteredWidthCm);
+    const projectionM = formatCmAsMetres(this.selectedAwning);
+    const suffix = this.installationFee > 0 ? 'Supply & Fit' : 'Supply Only';
+    this.supplyFitIncluded = suffix === 'Supply & Fit';
+    const description = `${this.selectedProductName} closed cassette awning ${widthM} wide x ${projectionM} projection ${suffix}`;
+    const unitPrice = this.calculatedPrice + (this.installationFee || 0);
     const totalPrice = this.calculateItemTotal(1, unitPrice, this.vatRate, 0);
 
     const firstLineItem: InvoiceItemDisplay = {
@@ -945,7 +1013,7 @@ export class InvoiceComponent implements OnInit, OnDestroy {
 
   onOver50KmChange() {
     if (!this.over50Km) { this.removeAddonLineItem('over50km'); return; }
-    const price = 350;
+    const price = QUOTE_OVER_50KM_PRICE;
     const lineItem: InvoiceItemDisplay = {
       description: 'Travel Surcharge - Over 50km', quantity: 1, unitPrice: price,
       taxRate: this.vatRate, discountPercentage: 0,
@@ -1182,26 +1250,17 @@ export class InvoiceComponent implements OnInit, OnDestroy {
     this.addOrUpdateAddonLineItem('electrician', lineItem);
   }
 
+  /** As in Create Quote: the fee is folded into the awning line (Supply & Fit),
+   *  and switching Supply & Fit ↔ Supply Only changes VAT on every line. */
   onInstallationFeeChange() {
-    if (!this.installationFee || this.installationFee <= 0) {
-      this.removeAddonLineItem('installation');
-      return;
+    this.removeAddonLineItem('installation');
+    if (this.calculatedPrice > 0) {
+      this.generateFirstLineItem();
+    } else {
+      this.supplyFitIncluded = this.installationFee > 0;
     }
-
-    const totalPrice = this.calculateItemTotal(1, this.installationFee, this.vatRate, 0);
-    
-    const lineItem: InvoiceItemDisplay = {
-      description: 'Installation Fee',
-      quantity: 1,
-      unitPrice: this.installationFee,
-      taxRate: this.vatRate,
-      discountPercentage: 0,
-      unit: 'service',
-      totalPrice: totalPrice,
-      id: this.getAddonItemId('installation')
-    };
-
-    this.addOrUpdateAddonLineItem('installation', lineItem);
+    const rate = this.vatRate;
+    this.invoiceItemsSubject$.next(this.invoiceItemsSubject$.value.map(i => ({ ...i, taxRate: rate })));
   }
 
   private calculateItemTotal(quantity: number, unitPrice: number, taxRate: number, discountPercentage: number): number {
@@ -1324,6 +1383,7 @@ export class InvoiceComponent implements OnInit, OnDestroy {
   }
 
   generateInvoice() {
+    this.ensureDefaultDeliveryFee();
     const items = this.invoiceItemsSubject$.value;
     
     if (!this.workflowId || !this.customerId || items.length === 0 || !this.invoiceDate || !this.dueDate) {

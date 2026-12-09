@@ -2,7 +2,6 @@ import { Component, HostListener, OnInit, ChangeDetectionStrategy, ChangeDetecto
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { takeUntil, tap, catchError, of, finalize } from 'rxjs';
-import { filter, take } from 'rxjs/operators';
 import { ActivatedRoute, Router } from '@angular/router';
 
 import {
@@ -11,7 +10,6 @@ import {
   QuoteDto,
   UpdateQuoteDto,
   UpdateQuoteItemDto,
-  ProductItemType,
 } from '../../service/create-quote.service';
 import { WorkflowService } from '../../service/workflow.service';
 import { WorkflowStateService } from '../../service/workflow-state.service';
@@ -20,6 +18,7 @@ import { EmailTaskService, SendDirectEmailPayload, EmailAttachmentPayload } from
 import { NotificationService } from '../../service/notification.service';
 import { QuoteFormBase, QuoteItemDisplay } from '../quote-form-base';
 import { OptionLookupDto } from '../../service/option-lookup.service';
+import { parseAwningDimensions } from '../quote.constants';
 
 @Component({
   selector: 'app-final-quote',
@@ -177,21 +176,13 @@ export class FinalQuoteComponent extends QuoteFormBase implements OnInit {
     this.discountValue       = 0;
     this.editingFinalQuote   = null;
     this.quoteFormSupplyFitIncluded = false;
+    this.clearQuoteFormRestore();
     this.quoteItemsSubject$.next([]);
     this.notificationService.success('');
   }
 
-  // ── Width resolution (floor: largest standard ≤ entered) ──────────────────
-
-  protected override resolveCeilingWidth(entered: number | null): number | null {
-    if (!entered || entered <= 0) return null;
-    const widths = this.widthsSubject$.value;
-    if (!widths.length) return null;
-    const sorted = [...widths].sort((a, b) => a - b);
-    const floor = [...sorted].reverse().find(w => w <= entered);
-    if (floor != null) return floor;
-    return sorted[0];
-  }
+  // Width resolution: inherited from QuoteFormBase (rounds UP to the next
+  // standard width), identical to Create Quote / Instant Quote / Invoice.
 
   // ── Draft quote selection ──────────────────────────────────────────────────
 
@@ -258,33 +249,27 @@ export class FinalQuoteComponent extends QuoteFormBase implements OnInit {
 
   // ── Form population ────────────────────────────────────────────────────────
 
+  /**
+   * Same restore flow as Create Quote (editQuote → populateFormFromQuote):
+   * items are kept exactly as saved, the default Delivery Fee line is ensured,
+   * and addon controls / installation fee are restored from the saved lines
+   * (QuoteFormBase.restoreQuoteAddonSelections / restoreQuoteInstallationFee)
+   * instead of being regenerated, so totals never change on reopen.
+   */
   private populateFormFromQuote(quote: QuoteDto) {
     const parseDate = (d: string | Date): string =>
       typeof d === 'string' ? d.split('T')[0] : d.toISOString().split('T')[0];
-    this.quoteDate    = parseDate(quote.quoteDate);
-    this.followUpDate = parseDate(quote.followUpDate);
-    this.discountType  = quote.discountType  || '';
-    this.discountValue = quote.discountValue || 0;
-    this.fabricCode    = quote.fabricCode    || '';
+    this.resetAddonCheckboxes();   // also clears any previous restore state
+    this.quoteDate          = parseDate(quote.quoteDate);
+    this.followUpDate       = parseDate(quote.followUpDate);
+    this.discountType       = quote.discountType     || '';
+    this.discountValue      = quote.discountValue    || 0;
+    this.selectedWindSensor = quote.windSensorOption || '';
+    this.fabricCode         = quote.fabricCode       || '';
 
-    // ── Parse width & projection from first line item description ──────────
-    const firstItem = (quote.quoteItems || [])[0];
     const baseQuoteItem = (quote.quoteItems || []).find(item => /\bwide x\b/i.test(item.description));
     this.quoteFormSupplyFitIncluded = !!baseQuoteItem?.description.toLowerCase().includes('supply & fit');
-    if (firstItem) {
-      const dimMatch = firstItem.description.match(/(\d+\.?\d*)m\s+wide\s+x\s+(\d+\.?\d*)m\s+projection/i);
-      if (dimMatch) {
-        this.enteredWidthCm  = Math.round(parseFloat(dimMatch[1]) * 100);
-        this.selectedWidthCm = this.resolveCeilingWidth(this.enteredWidthCm);
-        this.selectedAwning  = Math.round(parseFloat(dimMatch[2]) * 100);
-        if (this.selectedModelId) {
-          this.reloadArmTypeDependents();
-        }
-      }
-    }
-
-    // ── Populate line items ────────────────────────────────────────────────
-    const displayItems: QuoteItemDisplay[] = (quote.quoteItems || []).map(qi => ({
+    const items: QuoteItemDisplay[] = (quote.quoteItems || []).map(qi => ({
       productItemId:      qi.productItemId,
       description:        qi.description,
       quantity:           qi.quantity,
@@ -293,113 +278,28 @@ export class FinalQuoteComponent extends QuoteFormBase implements OnInit {
       discountPercentage: qi.discountPercentage,
       amount:             this.calculateAmount(qi.quantity, qi.unitPrice, qi.taxRate, qi.discountPercentage)
     }));
-    this.quoteItemsSubject$.next(displayItems);
+    this.quoteItemsSubject$.next(items);
+    this.ensureDefaultDeliveryFee();
+    const restoredItems = this.quoteItemsSubject$.value;
+    this.quoteFormRestoreItems = restoredItems;
 
-    // ── Restore addon UI state using productItemId ─────────────────────────
-    this.resetAddonCheckboxes();
-    for (const qi of quote.quoteItems || []) {
-      switch (qi.productItemId) {
-        case ProductItemType.NonStandardRals:    this.selectedRalType = 'nonstandard'; break;
-        case ProductItemType.ShadePlus:          this.includeShadeplus    = true; break;
-        case ProductItemType.Valance: {
-          this.includeValanceStyle = true;
-          const m = qi.description.match(/Valance Style\s+(Straight|Wavey)/i);
-          this.selectedValanceType = m ? m[1] : 'Straight';
-          break;
-        }
-        case ProductItemType.WallSealingProfile: this.includeWallSealing  = true; break;
-      }
-      if (!qi.productItemId && qi.description.toLowerCase().includes('electrician')) {
-        this.includeElectrician = true;
-      }
-    }
+    const baseItem = restoredItems.find(item => /\bwide x\b/i.test(item.description));
+    this.quoteFormRestoreBaseItem = baseItem ?? null;
+    const dimensions = baseItem ? parseAwningDimensions(baseItem.description) : null;
+    this.enteredWidthCm  = dimensions?.widthCm ?? null;
+    this.selectedWidthCm = this.resolveCeilingWidth(this.enteredWidthCm);
+    this.selectedAwning  = dimensions?.projectionCm ?? null;
+    this.installationFee = 0;
 
-    // ── Match brackets by productItemId ───────────────────────────────────
-    const bracketItems = (quote.quoteItems || []).filter(qi => qi.productItemId === ProductItemType.Brackets);
-    if (bracketItems.length) {
-      this.uniqueBrackets$.pipe(
-        filter(brackets => brackets.length > 0), take(1), takeUntil(this.destroy$)
-      ).subscribe(brackets => {
-        const matched = brackets
-          .filter(b => bracketItems.some(qi => qi.description.toLowerCase().includes(b.bracketName.toLowerCase())))
-          .map(b => b.bracketName);
-        if (matched.length) this.selectedBrackets = matched;
-      });
-    }
-
-    // ── Match motor ────────────────────────────────────────────────────────
-    const motorItem = (quote.quoteItems || []).find(qi => qi.productItemId === ProductItemType.Motors);
-    if (motorItem) {
-      this.motors$.pipe(filter(m => m.length > 0), take(1), takeUntil(this.destroy$))
-        .subscribe(motors => {
-          const m = motors.find(m => m.description === motorItem.description);
-          if (m) this.selectedMotor = m.motorId.toString();
-        });
-    }
-
-    // ── Match heater ───────────────────────────────────────────────────────
-    const heaterItem = (quote.quoteItems || []).find(qi => qi.productItemId === ProductItemType.Heaters);
-    if (heaterItem) {
-      this.heaters$.pipe(filter(h => h.length > 0), take(1), takeUntil(this.destroy$))
-        .subscribe(heaters => {
-          const h = heaters.find(h => h.description === heaterItem.description);
-          if (h) this.selectedHeater = h.heaterId.toString();
-        });
-    }
-
-    // ── Match lighting cassette ────────────────────────────────────────────
-    const lightingItem = (quote.quoteItems || []).find(qi => qi.productItemId === ProductItemType.LightingCassettes);
-    if (lightingItem) {
-      this.lightingCassettes$.pipe(filter(l => l.length > 0), take(1), takeUntil(this.destroy$))
-        .subscribe(cassettes => {
-          const c = cassettes.find(c => c.description === lightingItem.description);
-          if (c) this.selectedLightingCassette = c.lightingId.toString();
-        });
-    }
-
-    // ── Match control ──────────────────────────────────────────────────────
-    const controlItem = (quote.quoteItems || []).find(qi => qi.productItemId === ProductItemType.Controls);
-    if (controlItem) {
-      this.controls$.pipe(filter(c => c.length > 0), take(1), takeUntil(this.destroy$))
-        .subscribe(controls => {
-          const c = controls.find(c => c.description === controlItem.description);
-          if (c) this.selectedControl = c.controlId.toString();
-        });
-    }
-
-    // ── Restore extras (free-text line item without productItemId) ─────────
-    const extrasItem = (quote.quoteItems || []).find((qi, idx) =>
-      idx > 0 && !qi.productItemId && !qi.description.toLowerCase().includes('electrician')
-    );
-    if (extrasItem) {
-      this.extrasDescription = extrasItem.description;
-      this.extrasPrice       = extrasItem.unitPrice;
-    }
-
-    // ── Restore installation fee — subtract base price from line item ──────
-    const mainItem = (quote.quoteItems || [])[0];
-    if (
-      mainItem &&
-      mainItem.description.toLowerCase().includes('supply & fit') &&
-      this.selectedModelId && this.selectedWidthCm && this.selectedAwning
-    ) {
-      this.workflowService
-        .getProjectionPriceForProduct(this.selectedModelId, this.selectedWidthCm, this.selectedAwning)
-        .pipe(take(1), takeUntil(this.destroy$))
-        .subscribe(basePrice => {
-          const fee = Math.round((mainItem.unitPrice - basePrice) * 100) / 100;
-          this.installationFee = fee > 0 ? fee : 0;
-        });
-    } else {
-      this.installationFee = 0;
-    }
-
+    this.restoreQuoteAddonSelections();
+    this.restoreQuoteInstallationFee();
     this.onDiscountChange();
   }
 
   // ── Submit (create or update) final quote ──────────────────────────────────
 
   submitFinalQuote() {
+    this.ensureDefaultDeliveryFee();
     const items = this.quoteItemsSubject$.value;
     if (!this.workflowId || !this.customerId || items.length === 0) {
       this.notificationService.error('Please select a draft quote and ensure at least one line item exists.');
@@ -493,6 +393,7 @@ export class FinalQuoteComponent extends QuoteFormBase implements OnInit {
       terms:         this.terms,
       discountType:  this.discountType  || undefined,
       discountValue: this.discountValue || undefined,
+      windSensorOption: this.selectedWindSensor || undefined,
       fabricCode:    this.fabricCode    || undefined,
       quoteItems: items.map(item => ({
         description:        item.description,
@@ -691,6 +592,7 @@ export class FinalQuoteComponent extends QuoteFormBase implements OnInit {
   // ── Addon checkbox reset ───────────────────────────────────────────────────
 
   private resetAddonCheckboxes() {
+    this.clearQuoteFormRestore();
     this.selectedBrackets         = [];
     this.selectedMotor            = '';
     this.selectedHeater           = '';

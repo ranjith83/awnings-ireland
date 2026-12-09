@@ -124,6 +124,8 @@ export interface SendTaskEmailPayload {
   body:                   string;
   originalEmailGraphId?:  string | null;
   attachments?:           EmailAttachmentPayload[];
+  attachBrochure?:        boolean;
+  productIds?:            number[];
 }
 
 export interface SendDirectEmailPayload {

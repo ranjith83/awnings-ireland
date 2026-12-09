@@ -236,43 +236,6 @@ export class CreateQuoteComponent extends QuoteFormBase implements OnInit {
     this.onDiscountChange();
   }
 
-  private ensureDefaultDeliveryFee(): void {
-    const currentItems = this.quoteItemsSubject$.value;
-    const baseItem = currentItems.find(item => /\bwide x\b/i.test(item.description));
-    const supplyFitIncluded = /\bsupply\s*&\s*fit\b/i.test(baseItem?.description ?? '');
-    const deliveryFeePattern = /^delivery(?:\s+(?:and|&)\s+installation)?\s+fee$/i;
-    const installationFeePattern = /^installation fee$/i;
-    const items: QuoteItemDisplay[] = [];
-    let hasDeliveryFee = false;
-    let hasInstallationFee = false;
-
-    for (const item of currentItems) {
-      const description = item.description.trim();
-      if (deliveryFeePattern.test(description)) {
-        if (hasDeliveryFee) continue;
-        hasDeliveryFee = true;
-      }
-      if (installationFeePattern.test(description)) {
-        if (supplyFitIncluded || hasInstallationFee) continue;
-        hasInstallationFee = true;
-      }
-      items.push(item);
-    }
-
-    if (!hasDeliveryFee) {
-      const unitPrice = 950;
-      items.push({
-        description: 'Delivery Fee',
-        quantity: 1,
-        unitPrice,
-        taxRate: this.vatRate,
-        discountPercentage: 0,
-        amount: this.calculateAmount(1, unitPrice, this.vatRate, 0)
-      });
-    }
-    this.quoteItemsSubject$.next(items);
-  }
-
   // ── Generate / Update quote ─────────────────────────────────────────────────
 
   generateQuote() {
