@@ -204,6 +204,12 @@
               [disabled]="(isSaving$ | async) === true" />
             <span>Attach quote</span>
           </label>
+          <select class="attach-quote-select" *ngIf="latestQuote && workflowQuotes.length > 1"
+            [ngModel]="latestQuote.quoteId" (ngModelChange)="onAttachQuoteChange($event)"
+            [disabled]="!attachQuoteInEmail || (isSaving$ | async) === true"
+            title="Choose which quote to attach">
+            <option *ngFor="let q of workflowQuotes" [ngValue]="q.quoteId">{{ attachQuoteLabel(q) }}</option>
+          </select>
           <label class="checkbox-label checkbox-label--sm" *ngIf="workflowProductId">
             <input type="checkbox" [(ngModel)]="attachBrochureInEmail"
               [disabled]="(isSaving$ | async) === true" />

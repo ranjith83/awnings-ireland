@@ -34,7 +34,7 @@
               <select class="form-select" [(ngModel)]="selectedQuoteId" (change)="onQuoteChange()">
                 <option [value]="null" disabled>Select Quote</option>
                 <option *ngFor="let quote of quotes$ | async; trackBy: trackByQuoteId" [value]="quote.quoteId">
-                  {{ quote.quoteNumber }} - €{{ quote.totalAmount | number:'1.2-2' }}
+                  {{ quote.quoteNumber }} - €{{ quoteTotal(quote) | number:'1.2-2' }}
                 </option>
               </select>
             </div>

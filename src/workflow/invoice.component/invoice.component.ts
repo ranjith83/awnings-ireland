@@ -50,7 +50,7 @@ import {
   QUOTE_SUPPLY_ONLY_VAT_RATE, QUOTE_VAT_RATE, formatCmAsMetres, parseAwningDimensions,
   VAT_RATE_OPTIONS, autoVatRate, savedVatRateOverride
 } from '../quote.constants';
-import { QuoteTotals, calculateQuoteTotals, isDeliveryFeeLine } from '../quote-totals';
+import { QuoteTotals, calculateQuoteTotals, calculateSavedTotals, isDeliveryFeeLine } from '../quote-totals';
 @Component({
   selector: 'app-invoice',
   standalone: true,
@@ -231,6 +231,13 @@ export class InvoiceComponent implements OnInit, OnDestroy {
   private destroy$ = new Subject<void>();
 
   trackByWorkflowId  = (_i: number, w: WorkflowDto)        => w.workflowId;
+  /** A quote's total worked out from its lines, so it always matches the quote screens. */
+  quoteTotal(q: QuoteDto): number {
+    return calculateSavedTotals(q.quoteItems || [], {
+      discountType: q.discountType, discountValue: q.discountValue, fallbackTaxRate: this.vatRate
+    }).total;
+  }
+
   trackByQuoteId     = (_i: number, q: QuoteDto)            => q.quoteId;
   trackByMotorId     = (_i: number, m: MotorDto)            => m.motorId;
   trackByHeaterId    = (_i: number, h: HeaterDto)           => h.heaterId;

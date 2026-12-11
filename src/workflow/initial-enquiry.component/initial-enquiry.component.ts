@@ -186,7 +186,10 @@ export class InitialEnquiryComponent implements OnInit, OnDestroy {
 
   // ── Workflow quote + product brochure attachments ─────────────────────────
   /** Most recent quote for this workflow (final preferred over draft). */
+  /** The quote attached by "Attach quote": the newest by default, or the one picked. */
   latestQuote: QuoteDto | null = null;
+  /** The workflow's quotes, newest first, for the attach picker. */
+  workflowQuotes: QuoteDto[] = [];
   workflowProductId: number | null = null;
   attachQuoteInEmail    = true;
   attachBrochureInEmail = true;
@@ -502,7 +505,8 @@ export class InitialEnquiryComponent implements OnInit, OnDestroy {
         // Newest quote wins (draft or final), so a quote just created from
         // Instant Quote is the one offered for attachment.
         const stamp = (q: QuoteDto) => new Date(q.updatedAt ?? q.createdAt).getTime();
-        this.latestQuote = [...quotes].sort((a, b) => stamp(b) - stamp(a))[0] ?? null;
+        this.workflowQuotes = [...quotes].sort((a, b) => stamp(b) - stamp(a));
+        this.latestQuote = this.workflowQuotes[0] ?? null;
         this.cdr.markForCheck();
       });
   }
@@ -525,6 +529,20 @@ export class InitialEnquiryComponent implements OnInit, OnDestroy {
       });
   }
 
+  /** The user picked which quote to attach. */
+  onAttachQuoteChange(quoteId: number): void {
+    this.latestQuote = this.workflowQuotes.find(q => q.quoteId === Number(quoteId)) ?? this.latestQuote;
+  }
+
+  /** Picker label for a quote, e.g. "FINAL 1042 · 12 Dec 2026". */
+  attachQuoteLabel(q: QuoteDto): string {
+    const ref  = q.quoteNumber.replace(/^(?:DRAFT-|FINAL-)?QUOTE-/i, '');
+    const kind = q.draftQuoteId ? 'Final' : 'Draft';
+    const when = new Date(q.updatedAt ?? q.createdAt)
+      .toLocaleDateString('en-IE', { day: '2-digit', month: 'short', year: 'numeric' });
+    return `${kind} ${ref} · ${when}`;
+  }
+
   /** Display reference for the latest quote, e.g. "1042" from "DRAFT-QUOTE-1042". */
   get latestQuoteRef(): string {
     return this.latestQuote?.quoteNumber.replace(/^(?:DRAFT-|FINAL-)?QUOTE-/i, '') ?? '';
@@ -535,7 +553,7 @@ export class InitialEnquiryComponent implements OnInit, OnDestroy {
     if (!q) return null;
     // The "Delivery Fee" line is shown under the totals, not in the item list.
     const items = withoutDeliveryFeeLines(q.quoteItems ?? []);
-    const { subtotal, deliveryFee } = calculateSavedTotals(q.quoteItems ?? [], {
+    const { subtotal, deliveryFee, totalDiscount, totalTax, total } = calculateSavedTotals(q.quoteItems ?? [], {
       discountType: q.discountType, discountValue: q.discountValue, fallbackTaxRate: QUOTE_VAT_RATE
     });
     const toDate = (d: string | Date) => typeof d === 'string' ? d.split('T')[0] : d.toISOString().split('T')[0];
@@ -559,10 +577,10 @@ export class InitialEnquiryComponent implements OnInit, OnDestroy {
       })),
       subtotal,
       deliveryFee,
-      discount:  q.discountAmount > 0 ? q.discountAmount : undefined,
-      totalTax:  q.taxAmount,
+      discount:  totalDiscount > 0 ? totalDiscount : undefined,
+      totalTax,
       taxRate:   items[0]?.taxRate ?? QUOTE_VAT_RATE,
-      total:     q.totalAmount,
+      total,
       terms:     'Quote Valid for 60 days from date of issue.\nPrices based on site survey.'
     });
     return {

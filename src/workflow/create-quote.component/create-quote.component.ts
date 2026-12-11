@@ -17,6 +17,7 @@ import { PdfGenerationService, QuotePdfData } from '../../service/pdf-generation
 import { EmailTaskService, SendDirectEmailPayload, EmailAttachmentPayload } from '../../service/email-task.service';
 import { NotificationService } from '../../service/notification.service';
 import { QuoteFormBase, QuoteItemDisplay } from '../quote-form-base';
+import { withoutDeliveryFeeLines } from '../quote-totals';
 import { OptionLookupDto } from '../../service/option-lookup.service';
 
 @Component({
@@ -389,7 +390,8 @@ export class CreateQuoteComponent extends QuoteFormBase implements OnInit {
   }
 
   private buildQuoteEmailBody(quote: QuoteDto): string {
-    const items = this.quoteItemsSubject$.value;
+    // Items and every total come from the saved quote, so the email matches the screen and PDF.
+    const items = withoutDeliveryFeeLines(quote.quoteItems || []);
     const lines = items.map(i =>
       `  - ${i.description} (Qty: ${i.quantity}) — €${(i.quantity * i.unitPrice).toFixed(2)}`
     ).join('\n');
@@ -406,8 +408,9 @@ export class CreateQuoteComponent extends QuoteFormBase implements OnInit {
       '',
       `Sub-Total : €${totals.subtotal.toFixed(2)}`,
       ...(totals.deliveryFee > 0 ? [`Delivery  : €${totals.deliveryFee.toFixed(2)}`] : []),
-      `VAT       : €${quote.taxAmount?.toFixed(2)   ?? '0.00'}`,
-      `Total     : €${quote.totalAmount?.toFixed(2) ?? '0.00'}`,
+      ...(totals.quoteDiscount > 0 ? [`Discount  : -€${totals.quoteDiscount.toFixed(2)}`] : []),
+      `VAT       : €${totals.totalTax.toFixed(2)}`,
+      `Total     : €${totals.total.toFixed(2)}`,
       '',
       this.terms,
       '',
