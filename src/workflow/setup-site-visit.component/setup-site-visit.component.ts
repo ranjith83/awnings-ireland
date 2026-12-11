@@ -113,8 +113,8 @@ export class SetupSiteVisitComponent implements OnInit, OnDestroy {
 
   // ── Calendar event creation modal ──────────────────────────────────────────
   showAddEventModal = false;
-  newEventForm: { subject: string; date: string; startTime: string; endTime: string; location: string; description: string; assignedToUserId: number | null } =
-    { subject: '', date: '', startTime: '', endTime: '', location: '', description: '', assignedToUserId: null };
+  newEventForm: { subject: string; date: string; startTime: string; endTime: string; location: string; description: string; assignedToUserId: number | null; emailClient: boolean } =
+    { subject: '', date: '', startTime: '', endTime: '', location: '', description: '', assignedToUserId: null, emailClient: false };
   isCreatingEvent$ = new BehaviorSubject<boolean>(false);
   createEventError$ = new BehaviorSubject<string>('');
   createEventSuccess$ = new BehaviorSubject<string>('');
@@ -1007,9 +1007,10 @@ export class SetupSiteVisitComponent implements OnInit, OnDestroy {
       date: dateKey,
       startTime: '',
       endTime: '',
-      location: this.customerEircode || '',
+      location: addressParts.join(', '),
       description: addressParts.join(', '),
-      assignedToUserId: this.currentUserId
+      assignedToUserId: this.currentUserId,
+      emailClient: !!this.customerEmail
     };
     this.createEventError$.next('');
     this.createEventSuccess$.next('');
@@ -1031,7 +1032,7 @@ export class SetupSiteVisitComponent implements OnInit, OnDestroy {
       return;
     }
 
-    const { date, startTime, endTime, subject, location, description, assignedToUserId } = this.newEventForm;
+    const { date, startTime, endTime, subject, location, description, assignedToUserId, emailClient } = this.newEventForm;
     const baseDate = this.parseDateKey(date);
     const startDateTime = this.parseTimeSlot(baseDate, startTime);
     const endDateTime   = this.parseTimeSlot(baseDate, endTime);
@@ -1053,8 +1054,9 @@ export class SetupSiteVisitComponent implements OnInit, OnDestroy {
       eventDate:     startDateTime,
       endDate:       endDateTime,
       timeSlot:      startTime,
-      emailClient:   false,
-      assignedToUserId: assignedToUserId
+      emailClient:   emailClient && !!this.customerEmail,
+      assignedToUserId: assignedToUserId,
+      inviteType:    'SiteVisit'
     };
 
     this.isCreatingEvent$.next(true);

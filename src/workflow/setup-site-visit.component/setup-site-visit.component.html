@@ -543,6 +543,18 @@
         </div>
       </div>
 
+      <!-- Email the customer a site survey appointment confirmation -->
+      <div class="cal-modal-field">
+        <label style="display:flex; align-items:center; gap:8px; cursor:pointer;">
+          <input type="checkbox"
+            [(ngModel)]="newEventForm.emailClient"
+            [disabled]="!customerEmail">
+          <span>Email Client Appointment Confirmation</span>
+        </label>
+        <small *ngIf="!customerEmail" style="color:#b45309;">No customer email on file, so no confirmation can be sent.</small>
+        <small *ngIf="customerEmail" style="color:#6b7280;">Sent to {{ customerEmail }}</small>
+      </div>
+
       <div *ngIf="createEventError$ | async as err" class="cal-modal-error">{{ err }}</div>
       <div *ngIf="createEventSuccess$ | async as msg" class="cal-modal-success">{{ msg }}</div>
 

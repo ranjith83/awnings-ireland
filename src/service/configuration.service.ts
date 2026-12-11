@@ -97,7 +97,10 @@ export interface MotorConfig {
 
 export interface HeaterConfig {
   heaterId: number;
-  productId: number;
+  /** Set for a heater on one product. */
+  productId: number | null;
+  /** Set (with productId null) for a heater on every product of a supplier. */
+  supplierId?: number | null;
   description: string;
   price: number;
   priceNonRALColour: number;

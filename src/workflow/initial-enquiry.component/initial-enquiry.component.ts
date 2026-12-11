@@ -16,6 +16,7 @@ import { InboxNotificationService } from '../../service/inbox-notification.servi
 import { CreateQuoteService, QuoteDto } from '../../service/create-quote.service';
 import { Customer, CustomerService } from '../../service/customer-service';
 import { QUOTE_VAT_RATE } from '../quote.constants';
+import { calculateSavedTotals, withoutDeliveryFeeLines } from '../quote-totals';
 
 export interface CustomerEmailRow {
   taskId: number; subject: string; fromEmail: string; fromName: string;
@@ -532,8 +533,11 @@ export class InitialEnquiryComponent implements OnInit, OnDestroy {
   private async buildLatestQuotePdfAttachment(): Promise<PendingAttachment | null> {
     const q = this.latestQuote;
     if (!q) return null;
-    const items = q.quoteItems ?? [];
-    const subtotal = items.reduce((s, i) => s + i.quantity * i.unitPrice, 0);
+    // The "Delivery Fee" line is shown under the totals, not in the item list.
+    const items = withoutDeliveryFeeLines(q.quoteItems ?? []);
+    const { subtotal, deliveryFee } = calculateSavedTotals(q.quoteItems ?? [], {
+      discountType: q.discountType, discountValue: q.discountValue, fallbackTaxRate: QUOTE_VAT_RATE
+    });
     const toDate = (d: string | Date) => typeof d === 'string' ? d.split('T')[0] : d.toISOString().split('T')[0];
     const ref = this.latestQuoteRef;
     const base64 = await this.pdfGenerationService.generateQuotePdfAsBase64({
@@ -550,13 +554,14 @@ export class InitialEnquiryComponent implements OnInit, OnDestroy {
         description: i.description,
         quantity:    i.quantity,
         unitPrice:   i.unitPrice,
-        tax:         i.taxRate || QUOTE_VAT_RATE,
+        tax:         i.taxRate ?? QUOTE_VAT_RATE,
         amount:      i.quantity * i.unitPrice * (1 - (i.discountPercentage || 0) / 100)
       })),
       subtotal,
+      deliveryFee,
       discount:  q.discountAmount > 0 ? q.discountAmount : undefined,
       totalTax:  q.taxAmount,
-      taxRate:   items[0]?.taxRate || QUOTE_VAT_RATE,
+      taxRate:   items[0]?.taxRate ?? QUOTE_VAT_RATE,
       total:     q.totalAmount,
       terms:     'Quote Valid for 60 days from date of issue.\nPrices based on site survey.'
     });

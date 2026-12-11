@@ -67,6 +67,8 @@ export interface CreateQuoteDto {
   discountValue?: number;
   windSensorOption?: string;
   fabricCode?: string;
+  /** Delivery fee checkbox: the API saves a "Delivery Fee" line when true. */
+  includeDeliveryFee?: boolean;
   quoteItems: CreateQuoteItemDto[];
   isFinal?: boolean;
   draftQuoteId?: number;
@@ -91,6 +93,7 @@ export interface CreateFinalQuoteDto {
   discountValue?: number;
   windSensorOption?: string;
   fabricCode?: string;
+  includeDeliveryFee?: boolean;
   quoteItems: CreateQuoteItemDto[];
 }
 
@@ -103,6 +106,7 @@ export interface UpdateQuoteDto {
   discountValue?: number;
   windSensorOption?: string;
   fabricCode?: string;
+  includeDeliveryFee?: boolean;
   quoteItems?: UpdateQuoteItemDto[];
 }
 

@@ -46,10 +46,11 @@ interface InvoiceItemDisplay {
 import { NotificationService } from '../../service/notification.service';
 import { NavService } from '../../service/nav.service';
 import {
-  CORROSION_PROTECTION_MULTIPLIER, QUOTE_DELIVERY_FEE, QUOTE_DELIVERY_FEE_DESCRIPTION,
-  QUOTE_DELIVERY_FEE_PATTERN, QUOTE_ELECTRICIAN_PRICE, QUOTE_OVER_50KM_PRICE,
-  QUOTE_SUPPLY_ONLY_VAT_RATE, QUOTE_VAT_RATE, formatCmAsMetres, parseAwningDimensions
+  CORROSION_PROTECTION_MULTIPLIER, QUOTE_DELIVERY_FEE, QUOTE_ELECTRICIAN_PRICE, QUOTE_OVER_50KM_PRICE,
+  QUOTE_SUPPLY_ONLY_VAT_RATE, QUOTE_VAT_RATE, formatCmAsMetres, parseAwningDimensions,
+  VAT_RATE_OPTIONS, autoVatRate, savedVatRateOverride
 } from '../quote.constants';
+import { QuoteTotals, calculateQuoteTotals, isDeliveryFeeLine } from '../quote-totals';
 @Component({
   selector: 'app-invoice',
   standalone: true,
@@ -74,6 +75,11 @@ export class InvoiceComponent implements OnInit, OnDestroy {
   
   // Computed observables for summary
   subtotal$!: Observable<number>;
+  deliveryFee$!: Observable<number>;
+  /** "Delivery fee" checkbox: ticked adds the standard fee under the totals. */
+  private readonly includeDeliveryFeeSubject$ = new BehaviorSubject<boolean>(true);
+  get includeDeliveryFee(): boolean { return this.includeDeliveryFeeSubject$.value; }
+  set includeDeliveryFee(value: boolean) { this.includeDeliveryFeeSubject$.next(!!value); }
   totalTax$!: Observable<number>;
   totalAmount$!: Observable<number>;
   isFormValid$!: Observable<boolean>;
@@ -167,9 +173,21 @@ export class InvoiceComponent implements OnInit, OnDestroy {
   installationFee: number = 0;
   /** Awning line from the source quote is "Supply & Fit" (fee is inside its price). */
   private supplyFitIncluded = false;
-  /** Same rule as Create / Final Quote: 13.5% Supply & Fit, 23% Supply Only. */
+  readonly vatRateOptions = VAT_RATE_OPTIONS;
+  /** Rate picked in the VAT dropdown; null = automatic (13.5% Supply & Fit, 23% Supply Only). */
+  vatRateOverride: number | null = null;
+  get autoVatRate(): number {
+    return autoVatRate(this.supplyFitIncluded || this.installationFee > 0);
+  }
   get vatRate(): number {
-    return this.supplyFitIncluded || this.installationFee > 0 ? QUOTE_VAT_RATE : QUOTE_SUPPLY_ONLY_VAT_RATE;
+    return this.vatRateOverride ?? this.autoVatRate;
+  }
+
+  /** VAT dropdown: picking the automatic rate goes back to following Supply & Fit / Supply Only. */
+  onVatRateChange(rate: number): void {
+    this.vatRateOverride = rate === this.autoVatRate ? null : rate;
+    const vat = this.vatRate;
+    this.invoiceItemsSubject$.next(this.invoiceItemsSubject$.value.map(i => ({ ...i, taxRate: vat })));
   }
   emailToCustomer: boolean = false;
 
@@ -280,26 +298,14 @@ export class InvoiceComponent implements OnInit, OnDestroy {
     this.invoiceItems$ = this.invoiceItemsSubject$.asObservable();
     
     // Setup computed observables
-    this.subtotal$ = this.invoiceItems$.pipe(
-      map(items => items.reduce((sum, item) => 
-        sum + (item.quantity * item.unitPrice), 0
-      ))
+    // Delivery fee sits under the totals, not in the line items (the API adds it on save).
+    const totals$ = combineLatest([this.invoiceItems$, this.includeDeliveryFeeSubject$]).pipe(
+      map(([items]) => this.calcInvoiceTotals(items))
     );
-    
-    this.totalTax$ = this.invoiceItems$.pipe(
-      map(items => items.reduce((sum, item) => {
-        const discountPercentage = item?.discountPercentage || 0;
-        const taxRate = item?.taxRate || 0;
-        const itemSubtotal = item.quantity * item.unitPrice;
-        const itemDiscount = itemSubtotal * (discountPercentage / 100);
-        const taxableAmount = itemSubtotal - itemDiscount;
-        return sum + (taxableAmount * (taxRate / 100));
-      }, 0))
-    );
-    
-    this.totalAmount$ = combineLatest([this.subtotal$, this.totalTax$]).pipe(
-      map(([subtotal, tax]) => subtotal + tax)
-    );
+    this.subtotal$    = totals$.pipe(map(t => t.subtotal));
+    this.deliveryFee$ = totals$.pipe(map(t => t.deliveryFee));
+    this.totalTax$    = totals$.pipe(map(t => t.totalTax));
+    this.totalAmount$ = totals$.pipe(map(t => t.total));
     
     this.isFormValid$ = this.invoiceItems$.pipe(
       map(items => {
@@ -569,38 +575,40 @@ export class InvoiceComponent implements OnInit, OnDestroy {
       totalPrice: this.calculateItemTotal(item.quantity, item.unitPrice, item.taxRate, item.discountPercentage || 0)
     }));
 
+    // Same VAT rate as the quote (the dropdown shows it when it isn't the automatic one).
+    this.vatRateOverride = savedVatRateOverride(quote.quoteItems || []);
+    // Same choice as the quote: ticked when it has a "Delivery Fee" line.
+    this.includeDeliveryFee = (quote.quoteItems || []).some(i => isDeliveryFeeLine(i.description));
     this.invoiceItemsSubject$.next(items);
     this.ensureDefaultDeliveryFee();
   }
 
+  /** Invoice totals: the delivery fee applies when ticked and the invoice has lines. */
+  private calcInvoiceTotals(items: InvoiceItemDisplay[]): QuoteTotals {
+    return calculateQuoteTotals(items, {
+      deliveryFee:     items.length && this.includeDeliveryFee ? QUOTE_DELIVERY_FEE : 0,
+      deliveryTaxRate: this.vatRate
+    });
+  }
+
   /**
-   * Same rule as Create / Final Quote: exactly one "Delivery Fee" line, and no
-   * separate "Installation Fee" line when the awning line is Supply & Fit.
+   * Same rule as Create / Final Quote: no "Delivery Fee" line in the item list (it is
+   * shown under the totals, and the API saves it as a line when the box is ticked),
+   * and no separate "Installation Fee" line when the awning line is Supply & Fit.
    */
   private ensureDefaultDeliveryFee() {
     const current = this.invoiceItemsSubject$.value;
     if (!current.length) return;
     const items: InvoiceItemDisplay[] = [];
-    let hasDeliveryFee = false;
     let hasInstallationFee = false;
     for (const item of current) {
       const description = item.description.trim();
-      if (QUOTE_DELIVERY_FEE_PATTERN.test(description)) {
-        if (hasDeliveryFee) continue;
-        hasDeliveryFee = true;
-      }
+      if (isDeliveryFeeLine(description)) continue;
       if (/^installation fee$/i.test(description)) {
         if (this.supplyFitIncluded || hasInstallationFee) continue;
         hasInstallationFee = true;
       }
       items.push(item);
-    }
-    if (!hasDeliveryFee) {
-      items.push({
-        description: QUOTE_DELIVERY_FEE_DESCRIPTION, quantity: 1, unitPrice: QUOTE_DELIVERY_FEE,
-        taxRate: this.vatRate, discountPercentage: 0, unit: 'pcs',
-        totalPrice: this.calculateItemTotal(1, QUOTE_DELIVERY_FEE, this.vatRate, 0)
-      });
     }
     this.invoiceItemsSubject$.next(items);
   }
@@ -655,7 +663,10 @@ export class InvoiceComponent implements OnInit, OnDestroy {
         const motor = motors.find(m => desc.includes(m.description.toLowerCase()) || desc.includes('motor'));
         if (motor) this.selectedMotor = motor.motorId.toString();
         
-        const heater = heaters.find(h => desc.includes(h.description.toLowerCase()) || desc.includes('heater'));
+        // Match on the exact description: there are now many heaters per product, so a generic
+        // "heater" keyword match would always pick the first option.
+        const heater = heaters.find(h => desc === h.description.trim().toLowerCase())
+          ?? heaters.find(h => desc.includes(h.description.trim().toLowerCase()));
         if (heater) this.selectedHeater = heater.heaterId.toString();
         
         if (desc.includes('electric connection') || desc.includes('qualified electrician')) {
@@ -671,6 +682,7 @@ export class InvoiceComponent implements OnInit, OnDestroy {
   }
 
   private resetSelections() {
+    this.vatRateOverride = null;
     this.supplyFitIncluded = false;
     this.calculatedPrice = 0;
     this.enteredWidthCm = null;
@@ -1400,11 +1412,12 @@ export class InvoiceComponent implements OnInit, OnDestroy {
       terms:            this.terms,
       windSensorOption: this.selectedWindSensor || undefined,
       fabricCode:       this.fabricCode         || undefined,
+      includeDeliveryFee: this.includeDeliveryFee,
       invoiceItems: items.map(item => ({
         description: item.description,
         quantity: item.quantity,
         unitPrice: item.unitPrice,
-        taxRate: item.taxRate || this.vatRate,
+        taxRate: item.taxRate ?? this.vatRate,
         discountPercentage: item.discountPercentage || 0,
         unit: item.unit || 'pcs'
       }))
@@ -1444,15 +1457,8 @@ export class InvoiceComponent implements OnInit, OnDestroy {
 
   private generatePdf(invoice: InvoiceDto) {
     const items = this.invoiceItemsSubject$.value;
-    const subtotal = items.reduce((sum, item) => sum + (item.quantity * item.unitPrice), 0);
-    const totalTax = items.reduce((sum, item) => {
-      const discountPercentage = item?.discountPercentage || 0;
-      const taxRate = item?.taxRate || 0;
-      const itemSubtotal = item.quantity * item.unitPrice;
-      const itemDiscount = itemSubtotal * (discountPercentage / 100);
-      const taxableAmount = itemSubtotal - itemDiscount;
-      return sum + (taxableAmount * (taxRate / 100));
-    }, 0);
+    // Same figures as the API: it saves the fee as a "Delivery Fee" line with these items.
+    const { subtotal, deliveryFee, totalTax, total } = this.calcInvoiceTotals(items);
 
     const pdfData: InvoicePdfData = {
       invoiceNumber: invoice.invoiceNumber,
@@ -1470,18 +1476,19 @@ export class InvoiceComponent implements OnInit, OnDestroy {
         description: item.description,
         quantity: item.quantity,
         unitPrice: item.unitPrice,
-        tax: item.taxRate || this.vatRate,
+        tax: item.taxRate ?? this.vatRate,
         amount: item.totalPrice
       })),
       subtotal: subtotal,
+      deliveryFee: deliveryFee,
       totalTax: totalTax,
       taxRate: this.vatRate,
-      total: subtotal + totalTax,
+      total: total,
       terms: this.terms,
       notes: this.notes,
       status: invoice.status,
       amountPaid: invoice.amountPaid || 0,
-      amountDue: invoice.amountDue || (subtotal + totalTax)
+      amountDue: invoice.amountDue || total
     };
 
     this.pdfService.generateInvoicePdf(pdfData);

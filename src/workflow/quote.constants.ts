@@ -1,12 +1,43 @@
 export const QUOTE_VAT_RATE          = 13.5;
 export const QUOTE_SUPPLY_ONLY_VAT_RATE = 23;
+/** 0% when we work for a builder who is the principal contractor. */
+export const QUOTE_PRINCIPAL_CONTRACTOR_VAT_RATE = 0;
+
+export interface VatRateOption { value: number; label: string; }
+
+/** VAT dropdown on Create / Final Quote, Invoice and the Quick Calculator. */
+export const VAT_RATE_OPTIONS: VatRateOption[] = [
+  { value: QUOTE_VAT_RATE,                      label: '13.5% - Supply & Fit' },
+  { value: QUOTE_SUPPLY_ONLY_VAT_RATE,          label: '23% - Supply Only' },
+  { value: QUOTE_PRINCIPAL_CONTRACTOR_VAT_RATE, label: '0% - Principal Contractor (Builder)' }
+];
+
+/** Automatic VAT rate: 13.5% when supplied & fitted, 23% for supply only. */
+export function autoVatRate(supplyAndFit: boolean): number {
+  return supplyAndFit ? QUOTE_VAT_RATE : QUOTE_SUPPLY_ONLY_VAT_RATE;
+}
+
+/**
+ * The VAT rate a reopened quote / invoice was saved with, when it is not the automatic
+ * rate for its awning line (null = automatic). Every line carries the same rate.
+ */
+export function savedVatRateOverride(items: { description: string; taxRate?: number | null }[]): number | null {
+  const rate = items[0]?.taxRate;
+  if (rate == null) return null;
+  const awning = items.find(i => /\bwide x\b/i.test(i.description));
+  const auto = autoVatRate(/\bsupply\s*&\s*fit\b/i.test(awning?.description ?? ''));
+  return rate === auto ? null : rate;
+}
 export const QUOTE_ELECTRICIAN_PRICE = 280.00;
 export const QUOTE_BRACKET_ID_OFFSET = 200000;
 export const QUOTE_OVER_50KM_PRICE   = 350.00;
-/** Default "Delivery Fee" line every quote carries (Create Quote + Instant Quote). */
+/**
+ * Delivery fee shown under the totals when the "Delivery Fee" box is ticked. The API saves
+ * it as a "Delivery Fee" line (QuotePricing.DeliveryFee), which the screens keep out of the
+ * item list: keep the two amounts in step.
+ */
 export const QUOTE_DELIVERY_FEE      = 950.00;
-export const QUOTE_DELIVERY_FEE_DESCRIPTION = 'Delivery Fee';
-/** Matches an existing delivery line ("Delivery Fee", "Delivery & Installation Fee"). */
+/** Matches a saved delivery line ("Delivery Fee", and the older "Delivery & Installation Fee"). */
 export const QUOTE_DELIVERY_FEE_PATTERN = /^delivery(?:\s+(?:and|&)\s+installation)?\s+fee$/i;
 
 /**

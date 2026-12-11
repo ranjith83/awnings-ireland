@@ -17,6 +17,8 @@ export interface QuotePdfData {
   reference: string;
   items: QuotePdfItem[];
   subtotal: number;
+  /** Shown as its own row under the subtotal when > 0. */
+  deliveryFee?: number;
   totalTax: number;
   taxRate: number;
   total: number;
@@ -42,6 +44,8 @@ export interface InvoicePdfData {
   customerPostalCode: string;
   items: InvoicePdfItem[];
   subtotal: number;
+  /** Shown as its own row under the subtotal when > 0. */
+  deliveryFee?: number;
   totalTax: number;
   taxRate: number;
   total: number;
@@ -269,6 +273,12 @@ export class PdfGenerationService {
     doc.text('€' + data.subtotal.toFixed(2), pageWidth - 20, yPosition, { align: 'right' });
     yPosition += 7;
 
+    if (data.deliveryFee && data.deliveryFee > 0) {
+      doc.text('Delivery Fee', totalsX, yPosition);
+      doc.text('€' + data.deliveryFee.toFixed(2), pageWidth - 20, yPosition, { align: 'right' });
+      yPosition += 7;
+    }
+
     // Optional discount row
     if (data.discount && data.discount > 0) {
       doc.text('Discount', totalsX, yPosition);
@@ -480,6 +490,12 @@ export class PdfGenerationService {
     doc.setFont('helvetica', 'normal');
     doc.text('Sub Total:', totalsX, totalsY);
     doc.text(`€${data.subtotal.toFixed(2)}`, 185, totalsY, { align: 'right' });
+
+    if (data.deliveryFee && data.deliveryFee > 0) {
+      totalsY += 6;
+      doc.text('Delivery Fee:', totalsX, totalsY);
+      doc.text(`€${data.deliveryFee.toFixed(2)}`, 185, totalsY, { align: 'right' });
+    }
 
     totalsY += 6;
     doc.text(`Total Sales TAX ${data.taxRate}%:`, totalsX, totalsY);

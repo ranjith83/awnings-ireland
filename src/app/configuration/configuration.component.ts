@@ -217,7 +217,9 @@ export class ConfigurationComponent implements OnInit, OnDestroy {
   filteredHeaters$: Observable<HeaterConfig[]> = combineLatest([
     this.heatersSubject$, this.heaterFilterSubject$
   ]).pipe(
-    map(([heaters, pid]) => pid === '' ? heaters : heaters.filter(h => h.productId === pid)),
+    // A product's heaters include those for every product of its supplier.
+    map(([heaters, pid]) => pid === '' ? heaters : heaters.filter(h =>
+      h.productId === pid || (h.productId == null && h.supplierId === this.heaterProductSuppliers.get(pid)))),
     shareReplay(1)
   );
 
@@ -271,8 +273,13 @@ export class ConfigurationComponent implements OnInit, OnDestroy {
   newMotor: Partial<MotorConfig>   = { productId: 0, description: '', price: 0 };
   editingMotor: MotorConfig | null = null;
 
-  newHeater: Partial<HeaterConfig>   = { productId: 0, description: '', price: 0, priceNonRALColour: 0 };
+  newHeater: Partial<HeaterConfig>   = { productId: null, supplierId: null, description: '', price: 0, priceNonRALColour: 0 };
   editingHeater: HeaterConfig | null = null;
+  /** "Applies to" choice: 'P:<productId>' for one product, 'S:<supplierId>' for every product of a supplier. */
+  newHeaterScope = '';
+  editingHeaterScope = '';
+  /** ProductId → SupplierId, for the heater product filter. */
+  private heaterProductSuppliers = new Map<number, number>();
 
   newRalColour: Partial<NonStandardRALColourConfig>   = { productId: 0, widthCm: 0, price: 0 };
   editingRalColour: NonStandardRALColourConfig | null = null;
@@ -807,12 +814,17 @@ export class ConfigurationComponent implements OnInit, OnDestroy {
   loadHeatersAndProducts(): void {
     this.isLoadingSubject.next(true);
     forkJoin({
-      heaters:  this.configService.getHeaters().pipe(catchError(() => of([] as HeaterConfig[]))),
-      products: this.configService.getProducts().pipe(catchError(() => of([] as ProductConfig[])))
+      heaters:   this.configService.getHeaters().pipe(catchError(() => of([] as HeaterConfig[]))),
+      products:  this.configService.getProducts().pipe(catchError(() => of([] as ProductConfig[]))),
+      suppliers: this.configService.getSuppliers().pipe(catchError(() => of([] as SupplierConfig[])))
     }).pipe(
       takeUntil(this.destroy$),
-      tap(({ heaters, products }) => {
-        this.heatersSubject$.next([...heaters].sort((a, b) => a.productId - b.productId || a.description.localeCompare(b.description)));
+      tap(({ heaters, products, suppliers }) => {
+        this.suppliersSubject$.next([...suppliers].sort((a, b) => a.supplierName.localeCompare(b.supplierName)));
+        this.heaterProductSuppliers = new Map(products.map(p => [p.productId, p.supplierId]));
+        // Supplier-wide heaters first, then by product.
+        this.heatersSubject$.next([...heaters].sort((a, b) =>
+          (a.productId ?? 0) - (b.productId ?? 0) || (a.supplierId ?? 0) - (b.supplierId ?? 0) || a.description.localeCompare(b.description)));
         this.allProductsSubject$.next(products.map(p => ({ productId: p.productId, label: p.description })).sort((a, b) => a.label.localeCompare(b.label)));
         this.isLoadingSubject.next(false);
       }),
@@ -820,23 +832,52 @@ export class ConfigurationComponent implements OnInit, OnDestroy {
     ).subscribe();
   }
 
+  /** 'P:<productId>' or 'S:<supplierId>' for the "Applies to" dropdown. */
+  heaterScopeKey(h: Pick<HeaterConfig, 'productId' | 'supplierId'>): string {
+    return h.productId ? `P:${h.productId}` : h.supplierId ? `S:${h.supplierId}` : '';
+  }
+
+  private heaterScope(key: string): { productId: number | null; supplierId: number | null } {
+    const [kind, id] = key.split(':');
+    const value = Number(id) || null;
+    return kind === 'P' ? { productId: value, supplierId: null } : { productId: null, supplierId: value };
+  }
+
+  /** Table label: the product, or "All <supplier> products". */
+  heaterAppliesTo(h: HeaterConfig): string {
+    if (h.productId) return this.getProductLabel(h.productId);
+    return h.supplierId ? `All ${this.getSupplierName(h.supplierId)} products` : '—';
+  }
+
   addHeater(): void {
-    if (!this.newHeater.description?.trim() || !this.newHeater.productId) { this.errorMessageSubject.next('Description and product are required.'); return; }
+    if (!this.newHeater.description?.trim() || !this.newHeaterScope) { this.errorMessageSubject.next('Description and "Applies to" are required.'); return; }
     this.isSavingSubject.next(true);
-    this.configService.createHeater(this.newHeater as Omit<HeaterConfig, 'heaterId'>).pipe(
+    const dto = { ...this.newHeater, ...this.heaterScope(this.newHeaterScope) } as Omit<HeaterConfig, 'heaterId'>;
+    this.configService.createHeater(dto).pipe(
       takeUntil(this.destroy$),
-      tap(() => { this.showSuccess('Heater added.'); this.newHeater = { productId: 0, description: '', price: 0, priceNonRALColour: 0 }; this.loadHeatersAndProducts(); }),
+      tap(() => {
+        this.showSuccess('Heater added.');
+        this.newHeater = { productId: null, supplierId: null, description: '', price: 0, priceNonRALColour: 0 };
+        this.newHeaterScope = '';
+        this.loadHeatersAndProducts();
+      }),
       catchError(() => { this.errorMessageSubject.next('Failed to add heater.'); return of(null); }),
       finalize(() => this.isSavingSubject.next(false))
     ).subscribe();
   }
 
-  openEditHeater(h: HeaterConfig): void { this.editingHeater = { ...h }; this.showEditModal = true; }
+  openEditHeater(h: HeaterConfig): void {
+    this.editingHeater = { ...h };
+    this.editingHeaterScope = this.heaterScopeKey(h);
+    this.showEditModal = true;
+  }
 
   saveEditHeater(): void {
     if (!this.editingHeater) return;
+    if (!this.editingHeaterScope) { this.errorMessageSubject.next('"Applies to" is required.'); return; }
     this.isSavingSubject.next(true);
-    this.configService.updateHeater(this.editingHeater.heaterId, this.editingHeater).pipe(
+    const dto: HeaterConfig = { ...this.editingHeater, ...this.heaterScope(this.editingHeaterScope) };
+    this.configService.updateHeater(dto.heaterId, dto).pipe(
       takeUntil(this.destroy$),
       tap(() => { this.showSuccess('Heater updated.'); this.closeEditModal(); this.loadHeatersAndProducts(); }),
       catchError(() => { this.errorMessageSubject.next('Failed to update heater.'); return of(null); }),

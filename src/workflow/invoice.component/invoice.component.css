@@ -151,6 +151,12 @@
   max-width: 200px;
 }
 
+/* VAT dropdown: wide enough for "0% - Principal Contractor (Builder)" */
+.form-group.small.vat-select-group {
+  max-width: 280px;
+  min-width: 240px;
+}
+
 .form-label {
   font-size: 14px;
   font-weight: 500;
@@ -277,6 +283,14 @@
 }
 
 /* Input cells in table */
+.description-input {
+  width: 100%;
+  padding: 6px 10px;
+  border: 1px solid #d1d5db;
+  border-radius: 4px;
+  font-size: 14px;
+}
+
 .qty-input,
 .price-input,
 .tax-input {

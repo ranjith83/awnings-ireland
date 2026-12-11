@@ -122,6 +122,7 @@ export class CreateQuoteComponent extends QuoteFormBase implements OnInit {
 
   resetFormPartial() {
     this.clearQuoteFormRestore();
+    this.vatRateOverride = null;
     this.quoteDate    = new Date().toISOString().split('T')[0];
     this.followUpDate = this.getDefaultFollowUpDate();
     this.notes        = '';
@@ -158,6 +159,7 @@ export class CreateQuoteComponent extends QuoteFormBase implements OnInit {
     const first = this.quoteItemsSubject$.value.find(i => i.description.includes('wide x'));
     this.quoteFormSupplyFitIncluded = !!first?.description.toLowerCase().includes('supply & fit');
     this.quoteItemsSubject$.next(first ? [first] : []);
+    this.includeDeliveryFee = true;
     this.updateQuoteItemsVatRate();
     this.ensureDefaultDeliveryFee();
     this.notificationService.success('');
@@ -211,6 +213,7 @@ export class CreateQuoteComponent extends QuoteFormBase implements OnInit {
 
     const baseQuoteItem = (quote.quoteItems || []).find(item => /\bwide x\b/i.test(item.description));
     this.quoteFormSupplyFitIncluded = !!baseQuoteItem?.description.toLowerCase().includes('supply & fit');
+    this.restoreVatRate(quote.quoteItems || []);
     const items = (quote.quoteItems || []).map(qi => ({
       productItemId:      qi.productItemId,
       description:        qi.description,
@@ -220,6 +223,7 @@ export class CreateQuoteComponent extends QuoteFormBase implements OnInit {
       discountPercentage: qi.discountPercentage,
       amount:             this.calculateAmount(qi.quantity, qi.unitPrice, qi.taxRate, qi.discountPercentage)
     } as QuoteItemDisplay));
+    this.restoreDeliveryFeeChoice(quote);
     this.quoteItemsSubject$.next(items);
     this.ensureDefaultDeliveryFee();
     const restoredItems = this.quoteItemsSubject$.value;
@@ -261,6 +265,7 @@ export class CreateQuoteComponent extends QuoteFormBase implements OnInit {
       discountValue:     this.discountValue || undefined,
       windSensorOption:  this.selectedWindSensor || undefined,
       fabricCode:        this.fabricCode         || undefined,
+      includeDeliveryFee: this.includeDeliveryFee,
       quoteItems: items.map(item => ({
         description:        item.description,
         quantity:           item.quantity,
@@ -306,6 +311,7 @@ export class CreateQuoteComponent extends QuoteFormBase implements OnInit {
       discountValue:    this.discountValue || undefined,
       windSensorOption: this.selectedWindSensor || undefined,
       fabricCode:       this.fabricCode         || undefined,
+      includeDeliveryFee: this.includeDeliveryFee,
       quoteItems: items.map(item => ({
         description:        item.description,
         quantity:           item.quantity,
@@ -389,6 +395,7 @@ export class CreateQuoteComponent extends QuoteFormBase implements OnInit {
     ).join('\n');
 
     const quoteRef = quote.quoteNumber.replace(/^(?:DRAFT-|FINAL-)?QUOTE-/i, '');
+    const totals = this.calcSavedTotals(quote);
     return [
       `Dear ${this.customerName},`,
       '',
@@ -397,7 +404,8 @@ export class CreateQuoteComponent extends QuoteFormBase implements OnInit {
       'Items:',
       lines,
       '',
-      `Sub-Total : €${quote.subTotal?.toFixed(2)    ?? '0.00'}`,
+      `Sub-Total : €${totals.subtotal.toFixed(2)}`,
+      ...(totals.deliveryFee > 0 ? [`Delivery  : €${totals.deliveryFee.toFixed(2)}`] : []),
       `VAT       : €${quote.taxAmount?.toFixed(2)   ?? '0.00'}`,
       `Total     : €${quote.totalAmount?.toFixed(2) ?? '0.00'}`,
       '',
@@ -412,27 +420,7 @@ export class CreateQuoteComponent extends QuoteFormBase implements OnInit {
 
   private async generatePdf(quote: QuoteDto): Promise<string | null> {
     const items = this.quoteItemsSubject$.value;
-    const subtotal = items.reduce((sum, i) => sum + (i.quantity * i.unitPrice), 0);
-    const itemLevelDiscount = items.reduce(
-      (sum, i) => sum + (i.quantity * i.unitPrice * ((i.discountPercentage || 0) / 100)), 0
-    );
-
-    let quoteLevelDiscount = 0;
-    if (this.discountType && this.discountValue > 0) {
-      quoteLevelDiscount = this.discountType === 'Percentage'
-        ? subtotal * (this.discountValue / 100)
-        : this.discountValue;
-    }
-
-    const totalDiscount = itemLevelDiscount + quoteLevelDiscount;
-    const totalTax = items.reduce((sum, i) => {
-      const sub  = i.quantity * i.unitPrice;
-      const disc = sub * ((i.discountPercentage || 0) / 100);
-      return sum + ((sub - disc) * ((i.taxRate || 0) / 100));
-    }, 0);
-    const adjustedTax = quoteLevelDiscount > 0 && (subtotal - itemLevelDiscount) > 0
-      ? totalTax * (1 - quoteLevelDiscount / (subtotal - itemLevelDiscount))
-      : totalTax;
+    const totals = this.calcFormTotals(items);
 
     const pdfData: QuotePdfData = {
       quoteNumber:        quote.quoteNumber.replace(/^(?:DRAFT-|FINAL-)?QUOTE-/i, ''),
@@ -450,14 +438,15 @@ export class CreateQuoteComponent extends QuoteFormBase implements OnInit {
         description: i.description,
         quantity:    i.quantity,
         unitPrice:   i.unitPrice,
-        tax:         i.taxRate || this.vatRate,
+        tax:         i.taxRate ?? this.vatRate,
         amount:      i.amount
       })),
-      subtotal:  subtotal,
-      discount:  totalDiscount > 0 ? totalDiscount : undefined,
-      totalTax:  adjustedTax,
-      taxRate:   this.vatRate,
-      total:     subtotal - totalDiscount + adjustedTax,
+      subtotal:    totals.subtotal,
+      deliveryFee: totals.deliveryFee,
+      discount:    totals.totalDiscount > 0 ? totals.totalDiscount : undefined,
+      totalTax:    totals.totalTax,
+      taxRate:     this.vatRate,
+      total:       totals.total,
       terms:     this.terms
     };
 

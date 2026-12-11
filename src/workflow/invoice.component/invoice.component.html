@@ -79,7 +79,12 @@
                 (ngModelChange)="onInstallationFeeChange()"
                 placeholder="0.00">
             </div>
-            <div class="vat-text">{{ vatRate }}% VAT</div>
+            <div class="form-group small vat-select-group">
+              <label class="form-label">VAT Rate</label>
+              <select class="form-select" [ngModel]="vatRate" (ngModelChange)="onVatRateChange($event)">
+                <option *ngFor="let option of vatRateOptions" [ngValue]="option.value">{{ option.label }}</option>
+              </select>
+            </div>
           </div>
         </div>
 
@@ -129,6 +134,7 @@
           <select class="form-select" [(ngModel)]="selectedHeater" (change)="onHeaterChange()"
                   [disabled]="!(heaters$ | async)?.length">
             <option value="" disabled selected>{{ (heaters$ | async)?.length ? 'Select' : 'No option available' }}</option>
+            <option *ngIf="(heaters$ | async)?.length" value="">None</option>
             <option *ngFor="let heater of heaters$ | async; trackBy: trackByHeaterId" [value]="heater.heaterId">
               {{ heater.description }} - €{{ heater.price | number:'1.2-2' }}
             </option>
@@ -360,7 +366,11 @@
         </thead>
         <tbody>
           <tr *ngFor="let item of invoiceItems$ | async; let i = index; let even = even; trackBy: trackByIndex" [class.even-row]="even">
-            <td>{{ item.description }}</td>
+            <td>
+              <input type="text" class="description-input"
+                [(ngModel)]="item.description"
+                placeholder="Description">
+            </td>
             <td>
               <input 
                 type="number" 
@@ -379,14 +389,7 @@
                 step="0.01">
             </td>
             <td>
-              <input 
-                type="number" 
-                class="tax-input" 
-                [(ngModel)]="item.taxRate"
-                (ngModelChange)="onItemChange(item)"
-                min="0"
-                max="100"
-                step="0.5">
+              <input type="number" class="tax-input" [value]="item.taxRate" readonly>
             </td>
             <td>€{{ item.totalPrice | number:'1.2-2' }}</td>
             <td>
@@ -442,6 +445,13 @@
         <div class="summary-row">
           <span class="summary-label">Sub Total</span>
           <span class="summary-value">€{{ subtotal$ | async | number:'1.2-2' }}</span>
+        </div>
+        <div class="summary-row">
+          <label class="checkbox-label summary-label" style="margin:0">
+            <input type="checkbox" class="checkbox-input" [(ngModel)]="includeDeliveryFee">
+            <span>Delivery Fee</span>
+          </label>
+          <span class="summary-value">€{{ deliveryFee$ | async | number:'1.2-2' }}</span>
         </div>
         <div class="summary-row">
           <span class="summary-label">Total Sales TAX {{ vatRate }}%</span>

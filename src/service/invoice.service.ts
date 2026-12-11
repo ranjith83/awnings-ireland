@@ -67,6 +67,8 @@ export interface CreateInvoiceDto {
   terms?: string;
   windSensorOption?: string;
   fabricCode?: string;
+  /** Delivery fee checkbox: the API saves a "Delivery Fee" line when true. */
+  includeDeliveryFee?: boolean;
   invoiceItems: CreateInvoiceItemDto[];
 }
 
@@ -87,6 +89,7 @@ export interface UpdateInvoiceDto {
   terms?: string;
   windSensorOption?: string;
   fabricCode?: string;
+  includeDeliveryFee?: boolean;
   invoiceItems?: UpdateInvoiceItemDto[];
 }
 

@@ -22,9 +22,11 @@ import { OptionLookupService, OptionLookupDto } from '../../service/option-looku
 import { NotificationService } from '../../service/notification.service';
 import { CreateQuoteDto, CreateQuoteService, ProductItemType } from '../../service/create-quote.service';
 import {
-  CORROSION_PROTECTION_MULTIPLIER, QUOTE_DELIVERY_FEE, QUOTE_DELIVERY_FEE_DESCRIPTION, QUOTE_DELIVERY_FEE_PATTERN,
-  QUOTE_ELECTRICIAN_PRICE, QUOTE_OVER_50KM_PRICE, QUOTE_SUPPLY_ONLY_VAT_RATE, QUOTE_VAT_RATE, formatCmAsMetres
+  CORROSION_PROTECTION_MULTIPLIER, QUOTE_DELIVERY_FEE,
+  QUOTE_ELECTRICIAN_PRICE, QUOTE_OVER_50KM_PRICE, QUOTE_SUPPLY_ONLY_VAT_RATE, QUOTE_VAT_RATE, formatCmAsMetres,
+  VAT_RATE_OPTIONS, autoVatRate, savedVatRateOverride
 } from '../../workflow/quote.constants';
+import { calculateQuoteTotals, withoutDeliveryFeeLines } from '../../workflow/quote-totals';
 import { Customer, CustomerMainViewDto, CustomerService } from '../../service/customer-service';
 
 interface CalculatorItem {
@@ -49,6 +51,8 @@ interface SavedQuote {
   discountType:  string;
   discountValue: number;
   vatRate:       number;
+  /** Delivery fee checkbox; missing on estimates saved before it existed (treated as ticked). */
+  includeDeliveryFee?: boolean;
   customerName?: string;
   customerAddress?: string;
   customerCity?: string;
@@ -96,6 +100,11 @@ export class QuickCalculatorComponent implements OnInit, OnDestroy {
   calculatorItems$!:      Observable<CalculatorItem[]>;
 
   subtotal$!:      Observable<number>;
+  deliveryFee$!:   Observable<number>;
+  /** "Delivery fee" checkbox: ticked adds the standard fee under the totals. */
+  private readonly includeDeliveryFeeSubject$ = new BehaviorSubject<boolean>(true);
+  get includeDeliveryFee(): boolean { return this.includeDeliveryFeeSubject$.value; }
+  set includeDeliveryFee(value: boolean) { this.includeDeliveryFeeSubject$.next(!!value); }
   itemDiscount$!:  Observable<number>;
   quoteDiscount$!: Observable<number>;
   totalTax$!:      Observable<number>;
@@ -142,11 +151,23 @@ export class QuickCalculatorComponent implements OnInit, OnDestroy {
   electricianPrice:         number  = QUOTE_ELECTRICIAN_PRICE;
   installationFee:          number  = 0;
 
+  readonly vatRateOptions = VAT_RATE_OPTIONS;
+  /** Rate picked in the VAT dropdown; null = automatic (13.5% Supply & Fit, 23% Supply Only). */
+  vatRateOverride: number | null = null;
   /** Same rule as Create Quote: 13.5% when supplied & fitted, 23% for supply only. */
-  get vatRate(): number {
+  get autoVatRate(): number {
     const items = this.calculatorItemsSubject$.value;
-    const supplyAndFit = this.installationFee > 0 || /supply & fit/i.test(items[0]?.description ?? '');
-    return supplyAndFit ? QUOTE_VAT_RATE : QUOTE_SUPPLY_ONLY_VAT_RATE;
+    return autoVatRate(this.installationFee > 0 || /supply & fit/i.test(items[0]?.description ?? ''));
+  }
+  get vatRate(): number {
+    return this.vatRateOverride ?? this.autoVatRate;
+  }
+
+  /** VAT dropdown: picking the automatic rate goes back to following Supply & Fit / Supply Only. */
+  onVatRateChange(rate: number): void {
+    this.vatRateOverride = rate === this.autoVatRate ? null : rate;
+    const vat = this.vatRate;
+    this.calculatorItemsSubject$.next(this.calculatorItemsSubject$.value.map(i => ({ ...i, taxRate: vat })));
   }
 
   // Extras (free-text)
@@ -259,35 +280,16 @@ export class QuickCalculatorComponent implements OnInit, OnDestroy {
     this.calculatorItems$      = this.calculatorItemsSubject$.asObservable();
     this.hasItems$             = this.calculatorItems$.pipe(map(items => items.length > 0));
 
-    this.subtotal$ = this.calculatorItems$.pipe(
-      map(items => items.reduce((sum, i) => sum + i.quantity * i.unitPrice, 0))
-    );
-
-    this.itemDiscount$ = this.calculatorItems$.pipe(
-      map(items => items.reduce(
-        (sum, i) => sum + i.quantity * i.unitPrice * (i.discountPercentage / 100), 0))
-    );
-
-    this.quoteDiscount$ = this.subtotal$.pipe(
-      map(subtotal => this.calcQuoteDiscount(subtotal, this.discountType, this.discountValue))
-    );
-
-    this.totalTax$ = combineLatest([this.calculatorItems$, this.itemDiscount$, this.subtotal$, this.quoteDiscount$]).pipe(
-      map(([items, itemDisc, subtotal, quoteDisc]) => {
-        const itemTax = items.reduce((sum, i) => {
-          const line     = i.quantity * i.unitPrice;
-          const lineDisc = line * (i.discountPercentage / 100);
-          return sum + (line - lineDisc) * (i.taxRate / 100);
-        }, 0);
-        const afterItemDisc  = subtotal - itemDisc;
-        const quoteDiscRatio = afterItemDisc > 0 ? (1 - quoteDisc / afterItemDisc) : 1;
-        return itemTax * quoteDiscRatio;
-      })
-    );
-
-    this.totalAmount$ = combineLatest([this.subtotal$, this.itemDiscount$, this.quoteDiscount$, this.totalTax$]).pipe(
-      map(([sub, iDisc, qDisc, tax]) => sub - iDisc - qDisc + tax)
-    );
+    // Delivery fee sits under the totals, not in the line items (the API adds it on save).
+    const totals$ = combineLatest([this.calculatorItems$, this.includeDeliveryFeeSubject$]).pipe(
+      map(([items, includeDelivery]) =>
+        this.calcTotals(items, this.discountType, this.discountValue, this.vatRate, includeDelivery)));
+    this.subtotal$      = totals$.pipe(map(t => t.subtotal));
+    this.deliveryFee$   = totals$.pipe(map(t => t.deliveryFee));
+    this.itemDiscount$  = totals$.pipe(map(t => t.itemDisc));
+    this.quoteDiscount$ = totals$.pipe(map(t => t.quoteDisc));
+    this.totalTax$      = totals$.pipe(map(t => t.totalTax));
+    this.totalAmount$   = totals$.pipe(map(t => t.total));
   }
 
   // ── Loaders ───────────────────────────────────────────────────────────────
@@ -571,6 +573,7 @@ export class QuickCalculatorComponent implements OnInit, OnDestroy {
       discountValue: this.discountType ? this.discountValue : undefined,
       windSensorOption: this.selectedWindSensor || undefined,
       fabricCode: this.fabricCode || undefined,
+      includeDeliveryFee: this.includeDeliveryFee,
       quoteItems: this.calculatorItemsSubject$.value.map(item => ({
         description: item.description,
         quantity: item.quantity,
@@ -911,17 +914,14 @@ export class QuickCalculatorComponent implements OnInit, OnDestroy {
   }
 
   /**
-   * Create Quote always carries one "Delivery Fee" line (and re-adds it when a
-   * linked quote is opened), so the calculator must too or totals won't match.
+   * The delivery fee is not a line item: it is shown under the totals (as on Create
+   * Quote) and the API adds it when a linked quote is saved. Drops legacy
+   * "Delivery Fee" lines, e.g. from estimates saved before the change.
    */
   private ensureDefaultDeliveryFee() {
     const items = this.calculatorItemsSubject$.value;
-    if (!items.some(i => i.description.includes('wide x'))) return;
-    if (items.some(i => QUOTE_DELIVERY_FEE_PATTERN.test(i.description.trim()))) return;
-    this.calculatorItemsSubject$.next([
-      ...items,
-      this.makeItem(QUOTE_DELIVERY_FEE_DESCRIPTION, 1, QUOTE_DELIVERY_FEE)
-    ]);
+    const cleaned = withoutDeliveryFeeLines(items);
+    if (cleaned.length !== items.length) this.calculatorItemsSubject$.next(cleaned);
   }
 
   // ── Bracket multi-select ──────────────────────────────────────────────────
@@ -1286,17 +1286,8 @@ export class QuickCalculatorComponent implements OnInit, OnDestroy {
     const items = this.calculatorItemsSubject$.value;
     if (items.length === 0) return;
     const customerDetails = this.getPdfCustomerDetails();
-    const subtotal = items.reduce((s, i) => s + i.quantity * i.unitPrice, 0);
-    const itemDisc = items.reduce((s, i) => s + i.quantity * i.unitPrice * (i.discountPercentage / 100), 0);
-    const base     = subtotal - itemDisc;
-    const quoteDisc = this.calcQuoteDiscount(subtotal, this.discountType, this.discountValue);
-    const itemTax = items.reduce((s, i) => {
-      const line = i.quantity * i.unitPrice * (1 - i.discountPercentage / 100);
-      return s + line * (i.taxRate / 100);
-    }, 0);
-    const quoteDiscRatio = base > 0 ? (1 - quoteDisc / base) : 1;
-    const totalTax       = itemTax * quoteDiscRatio;
-    const total          = subtotal - itemDisc - quoteDisc + totalTax;
+    const { subtotal, deliveryFee, itemDisc, quoteDisc, totalTax, total } =
+      this.calcTotals(items, this.discountType, this.discountValue, this.vatRate, this.includeDeliveryFee);
 
     const pdfData: QuotePdfData = {
       quoteNumber:        'ESTIMATE-' + (10000 + Math.floor(Math.random() * 90000)),
@@ -1312,6 +1303,7 @@ export class QuickCalculatorComponent implements OnInit, OnDestroy {
         amount:      i.amount
       })),
       subtotal,
+      deliveryFee,
       discount:  itemDisc + quoteDisc > 0 ? itemDisc + quoteDisc : undefined,
       totalTax,
       taxRate:   this.vatRate,
@@ -1353,6 +1345,8 @@ export class QuickCalculatorComponent implements OnInit, OnDestroy {
     this.includeWallSealing        = false;
     this.discountType              = '';
     this.discountValue             = 0;
+    this.includeDeliveryFee        = true;
+    this.vatRateOverride           = null;
     this.calculatorItemsSubject$.next([]);
   }
 
@@ -1386,14 +1380,6 @@ export class QuickCalculatorComponent implements OnInit, OnDestroy {
   private makeItem(description: string, quantity: number, unitPrice: number, id?: number): CalculatorItem {
     return { id, description, quantity, unitPrice, taxRate: this.vatRate, discountPercentage: 0,
              amount: unitPrice * quantity };
-  }
-
-  /** Quote-level discount — same formula as Create Quote and the backend (QuoteService). */
-  private calcQuoteDiscount(subtotal: number, discountType: string, discountValue: number): number {
-    if (!discountType || discountValue <= 0) return 0;
-    if (discountType === 'Percentage') return subtotal * (discountValue / 100);
-    if (discountType === 'Fixed')      return discountValue;
-    return 0;
   }
 
   /** Maps an addon slot to the ProductItemType Create Quote uses to restore selections. */
@@ -1479,17 +1465,18 @@ export class QuickCalculatorComponent implements OnInit, OnDestroy {
     localStorage.setItem(this.STORAGE_KEY, JSON.stringify(this.savedQuotes));
   }
 
-  private calcTotals(items: CalculatorItem[], discountType: string, discountValue: number, vatRate: number) {
-    const subtotal = items.reduce((s, i) => s + i.quantity * i.unitPrice, 0);
-    const itemDisc = items.reduce((s, i) => s + i.quantity * i.unitPrice * (i.discountPercentage / 100), 0);
-    const base = subtotal - itemDisc;
-    const quoteDisc = this.calcQuoteDiscount(subtotal, discountType, discountValue);
-    const itemTax = items.reduce((s, i) => {
-      return s + i.quantity * i.unitPrice * (1 - i.discountPercentage / 100) * (i.taxRate / 100);
-    }, 0);
-    const ratio = base > 0 ? (1 - quoteDisc / base) : 1;
-    const totalTax = itemTax * ratio;
-    return { subtotal, itemDisc, quoteDisc, totalTax, total: subtotal - itemDisc - quoteDisc + totalTax };
+  /** Same totals as Create Quote: the delivery fee applies when ticked and there is an awning line. */
+  private calcTotals(items: CalculatorItem[], discountType: string, discountValue: number, vatRate: number,
+                     includeDelivery: boolean) {
+    const lines = withoutDeliveryFeeLines(items);
+    const t = calculateQuoteTotals(lines, {
+      deliveryFee:     includeDelivery && lines.some(i => i.description.includes('wide x')) ? QUOTE_DELIVERY_FEE : 0,
+      deliveryTaxRate: vatRate,
+      discountType,
+      discountValue
+    });
+    return { subtotal: t.subtotal, deliveryFee: t.deliveryFee, itemDisc: t.itemDiscount,
+             quoteDisc: t.quoteDiscount, totalTax: t.totalTax, total: t.total };
   }
 
   private getPdfCustomerDetails() {
@@ -1525,7 +1512,8 @@ export class QuickCalculatorComponent implements OnInit, OnDestroy {
     const items = this.calculatorItemsSubject$.value;
     if (items.length === 0) return;
     const now = new Date();
-    const { subtotal, total } = this.calcTotals(items, this.discountType, this.discountValue, this.vatRate);
+    const { subtotal, total } =
+      this.calcTotals(items, this.discountType, this.discountValue, this.vatRate, this.includeDeliveryFee);
     const customerDetails = this.getPdfCustomerDetails();
     const saved: SavedQuote = {
       id:            now.getTime().toString(),
@@ -1538,6 +1526,7 @@ export class QuickCalculatorComponent implements OnInit, OnDestroy {
       discountType:  this.discountType,
       discountValue: this.discountValue,
       vatRate:       this.vatRate,
+      includeDeliveryFee: this.includeDeliveryFee,
       ...customerDetails
     };
     this.savedQuotes = [saved, ...this.savedQuotes];
@@ -1550,9 +1539,11 @@ export class QuickCalculatorComponent implements OnInit, OnDestroy {
   }
 
   loadSavedQuote(sq: SavedQuote) {
-    this.calculatorItemsSubject$.next(sq.items.map(i => ({ ...i })));
+    this.calculatorItemsSubject$.next(withoutDeliveryFeeLines(sq.items).map(i => ({ ...i })));
     this.discountType  = sq.discountType;
     this.discountValue = sq.discountValue;
+    this.includeDeliveryFee = sq.includeDeliveryFee ?? true;
+    this.vatRateOverride = savedVatRateOverride(sq.items);
     this.customerName = sq.customerName ?? '';
     this.customerAddress = sq.customerAddress ?? '';
     this.customerCity = sq.customerCity ?? '';
@@ -1562,8 +1553,8 @@ export class QuickCalculatorComponent implements OnInit, OnDestroy {
   }
 
   downloadSavedQuotePdf(sq: SavedQuote) {
-    const { subtotal, itemDisc, quoteDisc, totalTax, total } =
-      this.calcTotals(sq.items, sq.discountType, sq.discountValue, sq.vatRate);
+    const { subtotal, deliveryFee, itemDisc, quoteDisc, totalTax, total } =
+      this.calcTotals(sq.items, sq.discountType, sq.discountValue, sq.vatRate, sq.includeDeliveryFee ?? true);
     this.pdfService.generateQuotePdf({
       quoteNumber:        'ESTIMATE-' + sq.id.slice(-5),
       quoteDate:          new Date(sq.savedAt).toLocaleDateString('en-GB'),
@@ -1573,7 +1564,7 @@ export class QuickCalculatorComponent implements OnInit, OnDestroy {
       customerCity:       sq.customerCity || '',
       customerPostalCode: sq.customerPostalCode || '',
       reference:          sq.productName || 'Quick Estimate',
-      items: sq.items.map(i => ({
+      items: withoutDeliveryFeeLines(sq.items).map(i => ({
         description: i.description,
         quantity:    i.quantity,
         unitPrice:   i.unitPrice,
@@ -1581,6 +1572,7 @@ export class QuickCalculatorComponent implements OnInit, OnDestroy {
         amount:      i.amount
       })),
       subtotal,
+      deliveryFee,
       discount:  itemDisc + quoteDisc > 0 ? itemDisc + quoteDisc : undefined,
       totalTax,
       taxRate:   sq.vatRate,

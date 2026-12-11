@@ -129,6 +129,7 @@
       <!-- ── DIMENSIONS ────────────────────────────────────────────── -->
       <section class="calc-section" *ngIf="selectedProductId">
         <h3 class="section-title">Dimensions</h3>
+        <!-- Width + Projection + Installation Fee + VAT Rate on one row -->
         <div class="form-row dimensions-row">
           <div class="form-group">
             <label class="form-label">Width (cm)</label>
@@ -147,6 +148,18 @@
             </select>
           </div>
 
+          <div class="form-group">
+            <label class="form-label">Installation Fee (€)</label>
+            <input type="number" class="form-input" [(ngModel)]="installationFee"
+                   (ngModelChange)="onInstallationFeeChange()" placeholder="0.00" min="0">
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">VAT Rate</label>
+            <select class="form-select" [ngModel]="vatRate" (ngModelChange)="onVatRateChange($event)">
+              <option *ngFor="let option of vatRateOptions" [ngValue]="option.value">{{ option.label }}</option>
+            </select>
+          </div>
         </div>
 
         <!-- Dimension not-found warning -->
@@ -155,13 +168,6 @@
             <circle cx="10" cy="10" r="9"/><line x1="10" y1="6" x2="10" y2="10.5"/><circle cx="10" cy="14" r="0.8" fill="currentColor" stroke="none"/>
           </svg>
           {{ dimensionError }}
-        </div>
-
-        <div class="form-row" *ngIf="calculatedPrice > 0" style="margin-top:8px">
-          <div class="form-group">
-            <label class="form-label">Base Price (from dimensions)</label>
-            <div class="price-display">€{{ calculatedPrice | number:'1.2-2' }}</div>
-          </div>
         </div>
       </section>
 
@@ -239,7 +245,7 @@
           </div>
         </div>
 
-        <!-- Row 2: Wind Sensor + Lighting Cassette + ShadePlus + Valance Style -->
+        <!-- Row 2: Wind Sensor + Lighting Cassette + ShadePlus + Valance Style + Fabric Code (as Create Quote) -->
         <div class="extras-addons-row" style="margin-top:8px;">
           <!-- Wind Sensor -->
           <div class="form-group">
@@ -307,9 +313,16 @@
               </select>
             </div>
           </div>
+          <!-- Fabric Code -->
+          <div class="form-group" style="max-width:160px">
+            <label class="form-label">Fabric Code</label>
+            <input type="text" class="form-input"
+                   [(ngModel)]="fabricCode" (ngModelChange)="onFabricCodeChange()"
+                   placeholder="e.g. 12345 or TBC" maxlength="10">
+          </div>
         </div>
 
-        <!-- Row 3: RAL + Corrosion Protection + Wall Sealing + Over 50km -->
+        <!-- Row 3: RAL + Corrosion Protection + Wall Sealing + Extras + Electrician (as Create Quote) -->
         <div class="extras-addons-row" style="margin-top:8px;">
           <!-- RAL Colour -->
           <div class="form-group extras-addon-check ral-block">
@@ -372,27 +385,6 @@
             </label>
           </div>
 
-          <!-- Over 50 km -->
-          <div class="form-group addon-check-group">
-            <label class="form-label" style="visibility:hidden;">Over 50 km</label>
-            <label class="checkbox-label">
-              <input type="checkbox" class="checkbox-input"
-                     [(ngModel)]="over50Km" (change)="onOver50KmChange()">
-              <span>Over 50 Km — €350 + VAT</span>
-            </label>
-          </div>
-        </div>
-
-        <!-- Row 4: Fabric Code + Extras + Installation Fee + Electrician -->
-        <div class="extras-addons-row" style="margin-top:8px;">
-          <!-- Fabric Code -->
-          <div class="form-group" style="max-width:160px">
-            <label class="form-label">Fabric Code</label>
-            <input type="text" class="form-input"
-                   [(ngModel)]="fabricCode" (ngModelChange)="onFabricCodeChange()"
-                   placeholder="e.g. 12345 or TBC" maxlength="10">
-          </div>
-
           <!-- Extras free-text -->
           <div class="form-group extras-group">
             <label class="form-label">Extras</label>
@@ -404,13 +396,6 @@
                      [(ngModel)]="extrasPrice" (ngModelChange)="onExtrasChange()"
                      placeholder="Price" min="0" step="0.01">
             </div>
-          </div>
-
-          <!-- Installation Fee -->
-          <div class="form-group installation-fee-group">
-            <label class="form-label">Installation Fee (€)</label>
-            <input type="number" class="form-input" [(ngModel)]="installationFee"
-                   (ngModelChange)="onInstallationFeeChange()" placeholder="0.00" min="0">
           </div>
 
           <!-- Electrician -->
@@ -436,13 +421,12 @@
           <table class="calculator-table">
             <thead>
               <tr>
-                <th class="col-desc">Description</th>
-                <th class="col-num">Qty</th>
-                <th class="col-num">Unit Price (€)</th>
-                <th class="col-num">Disc %</th>
-                <th class="col-num">VAT %</th>
-                <th class="col-num">Net Amount (€)</th>
-                <th class="col-action"></th>
+                <th class="col-desc">DESCRIPTION</th>
+                <th class="col-num">QUANTITY</th>
+                <th class="col-num">UNIT PRICE</th>
+                <th class="col-num">TAX</th>
+                <th class="col-num">AMOUNT EUR</th>
+                <th class="col-action">ACTIONS</th>
               </tr>
             </thead>
             <tbody>
@@ -461,22 +445,17 @@
                          (ngModelChange)="onItemChange(item)" min="0" step="0.01">
                 </td>
                 <td class="col-num">
-                  <input type="number" class="tbl-input num-input disc-input" [(ngModel)]="item.discountPercentage"
-                         (ngModelChange)="onItemDiscountChange(item)" min="0" max="100" step="0.5">
-                </td>
-                <td class="col-num">
-                  <input type="number" class="tbl-input num-input" [(ngModel)]="item.taxRate"
-                         (ngModelChange)="onItemChange(item)" min="0" max="100" step="0.5">
+                  <input type="number" class="tbl-input num-input" [value]="item.taxRate" readonly>
                 </td>
                 <td class="col-num amount-cell">
-                  {{ item.amount | number:'1.2-2' }}
+                  €{{ item.amount | number:'1.2-2' }}
                 </td>
                 <td class="col-action">
-                  <button class="btn-remove" (click)="removeItem(i)" title="Remove">✕</button>
+                  <button class="btn-remove" (click)="removeItem(i)">Remove</button>
                 </td>
               </tr>
               <tr *ngIf="(hasItems$ | async) === false">
-                <td colspan="7" class="empty-row">
+                <td colspan="6" class="empty-row">
                   No items yet — select a product &amp; dimensions above or click <strong>+ Add Item</strong>
                 </td>
               </tr>
@@ -535,23 +514,25 @@
             <span class="summary-label">Sub Total</span>
             <span class="summary-value">€{{ subtotal$ | async | number:'1.2-2' }}</span>
           </div>
-          <div class="summary-row discount-row-summary" *ngIf="(itemDiscount$ | async)! > 0">
-            <span class="summary-label">Item Discounts</span>
-            <span class="summary-value summary-discount">−€{{ itemDiscount$ | async | number:'1.2-2' }}</span>
+          <div class="summary-row">
+            <label class="checkbox-label summary-label" style="margin:0">
+              <input type="checkbox" class="checkbox-input" [(ngModel)]="includeDeliveryFee">
+              <span>Delivery Fee</span>
+            </label>
+            <span class="summary-value">€{{ deliveryFee$ | async | number:'1.2-2' }}</span>
           </div>
           <div class="summary-row discount-row-summary" *ngIf="(quoteDiscount$ | async)! > 0">
             <span class="summary-label">
-              Quote Discount
-              <ng-container *ngIf="discountType === 'Percentage'">({{ discountValue }}%)</ng-container>
+              Discount{{ discountType === 'Percentage' ? ' (' + discountValue + '%)' : '' }}
             </span>
             <span class="summary-value summary-discount">−€{{ quoteDiscount$ | async | number:'1.2-2' }}</span>
           </div>
           <div class="summary-row">
-            <span class="summary-label">VAT ({{ vatRate }}%)</span>
+            <span class="summary-label">Total Sales TAX {{ vatRate }}%</span>
             <span class="summary-value">€{{ totalTax$ | async | number:'1.2-2' }}</span>
           </div>
           <div class="summary-row summary-total">
-            <span class="summary-label">Total</span>
+            <span class="summary-label">Total EUR</span>
             <span class="summary-value">€{{ totalAmount$ | async | number:'1.2-2' }}</span>
           </div>
         </div>

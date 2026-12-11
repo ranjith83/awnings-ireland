@@ -25,10 +25,10 @@ import { OptionLookupService, OptionLookupDto } from '../service/option-lookup.s
 import {
   ADDON_ITEM_IDS, ADDON_SLOT, ADDON_SLOT_ORDER, AddonSlot,
   CORROSION_PROTECTION_MULTIPLIER, QUOTE_BRACKET_ID_OFFSET, QUOTE_ELECTRICIAN_PRICE, QUOTE_VAT_RATE,
-  QUOTE_SUPPLY_ONLY_VAT_RATE, QUOTE_OVER_50KM_PRICE,
-  QUOTE_DELIVERY_FEE, QUOTE_DELIVERY_FEE_DESCRIPTION, QUOTE_DELIVERY_FEE_PATTERN,
-  QUOTE_NON_EXTRAS_PATTERN, formatCmAsMetres,
+  QUOTE_SUPPLY_ONLY_VAT_RATE, QUOTE_OVER_50KM_PRICE, VAT_RATE_OPTIONS, autoVatRate, savedVatRateOverride,
+  QUOTE_DELIVERY_FEE, QUOTE_NON_EXTRAS_PATTERN, formatCmAsMetres,
 } from './quote.constants';
+import { QuoteTotals, calculateQuoteTotals, calculateSavedTotals, isDeliveryFeeLine } from './quote-totals';
 
 export interface QuoteItemDisplay {
   id?: number;            // client-side marker for addon slot management
@@ -45,10 +45,25 @@ export interface QuoteItemDisplay {
 export abstract class QuoteFormBase implements OnDestroy {
 
   // ── Constants ──────────────────────────────────────────────────────────────
+  readonly vatRateOptions = VAT_RATE_OPTIONS;
+  /** Rate picked in the VAT dropdown; null = automatic (13.5% Supply & Fit, 23% Supply Only). */
+  vatRateOverride: number | null = null;
+  get autoVatRate(): number {
+    return autoVatRate(this.quoteFormSupplyFitIncluded || this.installationFee > 0);
+  }
   get vatRate(): number {
-    return this.quoteFormSupplyFitIncluded || this.installationFee > 0
-      ? QUOTE_VAT_RATE
-      : QUOTE_SUPPLY_ONLY_VAT_RATE;
+    return this.vatRateOverride ?? this.autoVatRate;
+  }
+
+  /** VAT dropdown: picking the automatic rate goes back to following Supply & Fit / Supply Only. */
+  onVatRateChange(rate: number): void {
+    this.vatRateOverride = rate === this.autoVatRate ? null : rate;
+    this.updateQuoteItemsVatRate();
+  }
+
+  /** Sets the VAT dropdown from saved lines. Call before the lines are mapped with vatRate. */
+  protected restoreVatRate(items: { description: string; taxRate?: number | null }[]): void {
+    this.vatRateOverride = savedVatRateOverride(items);
   }
   readonly electricianPrice = QUOTE_ELECTRICIAN_PRICE;
 
@@ -84,6 +99,11 @@ export abstract class QuoteFormBase implements OnDestroy {
   draftQuotes$!: Observable<QuoteDto[]>;
   finalQuotes$!: Observable<QuoteDto[]>;
   subtotal$!: Observable<number>;
+  deliveryFee$!: Observable<number>;
+  /** "Delivery fee" checkbox: ticked adds the standard fee under the totals. */
+  protected readonly includeDeliveryFeeSubject$ = new BehaviorSubject<boolean>(true);
+  get includeDeliveryFee(): boolean { return this.includeDeliveryFeeSubject$.value; }
+  set includeDeliveryFee(value: boolean) { this.includeDeliveryFeeSubject$.next(!!value); }
   quoteDiscount$!: Observable<number>;
   totalTax$!: Observable<number>;
   totalAmount$!: Observable<number>;
@@ -238,48 +258,15 @@ export abstract class QuoteFormBase implements OnDestroy {
     this.draftQuotes$        = this.draftQuotesSubject$.asObservable();
     this.finalQuotes$        = this.finalQuotesSubject$.asObservable();
 
-    this.subtotal$ = this.quoteItems$.pipe(
-      map(items => items.reduce((sum, item) => sum + (item.quantity * item.unitPrice), 0))
+    // Delivery fee sits under the totals, not in the line items (the API adds it on save).
+    const totals$ = combineLatest([this.quoteItems$, this.includeDeliveryFeeSubject$]).pipe(
+      map(([items]) => this.calcFormTotals(items))
     );
-
-    this.quoteDiscount$ = this.subtotal$.pipe(
-      map(subtotal => {
-        if (!this.discountType || this.discountValue <= 0) return 0;
-        if (this.discountType === 'Percentage') return subtotal * (this.discountValue / 100);
-        if (this.discountType === 'Fixed')      return this.discountValue;
-        return 0;
-      })
-    );
-
-    this.totalTax$ = combineLatest([this.quoteItems$, this.quoteDiscount$, this.subtotal$]).pipe(
-      map(([items, quoteDiscount, subtotal]) => {
-        const itemLevelTax = items.reduce((sum, item) => {
-          const disc = item?.discountPercentage || 0;
-          const tax  = item?.taxRate            || 0;
-          const sub  = item.quantity * item.unitPrice;
-          return sum + ((sub - sub * (disc / 100)) * (tax / 100));
-        }, 0);
-
-        const itemLevelDiscount = items.reduce((sum, i) =>
-          sum + (i.quantity * i.unitPrice * (i.discountPercentage / 100)), 0);
-        const afterItemDisc = subtotal - itemLevelDiscount;
-
-        if (quoteDiscount > 0 && afterItemDisc > 0) {
-          return itemLevelTax * (1 - quoteDiscount / afterItemDisc);
-        }
-        return itemLevelTax;
-      })
-    );
-
-    this.totalAmount$ = combineLatest([
-      this.subtotal$, this.quoteDiscount$, this.totalTax$, this.quoteItems$
-    ]).pipe(
-      map(([subtotal, quoteDiscount, tax, items]) => {
-        const itemLevelDiscount = items.reduce((sum, i) =>
-          sum + (i.quantity * i.unitPrice * (i.discountPercentage / 100)), 0);
-        return subtotal - itemLevelDiscount - quoteDiscount + tax;
-      })
-    );
+    this.subtotal$      = totals$.pipe(map(t => t.subtotal));
+    this.deliveryFee$   = totals$.pipe(map(t => t.deliveryFee));
+    this.quoteDiscount$ = totals$.pipe(map(t => t.quoteDiscount));
+    this.totalTax$      = totals$.pipe(map(t => t.totalTax));
+    this.totalAmount$   = totals$.pipe(map(t => t.total));
 
     this.isFormValid$ = this.quoteItems$.pipe(
       map(items => {
@@ -1124,39 +1111,38 @@ export abstract class QuoteFormBase implements OnDestroy {
 
   // ── Calc grid helpers (operate on a persisted QuoteDto) ────────────────────
 
-  calcSubTotal(q: QuoteDto): number {
-    return (q.quoteItems || []).reduce((s, i) => s + (i.quantity * i.unitPrice), 0);
+  /** Totals for the form being edited: fee applies when ticked and the quote has lines. */
+  protected calcFormTotals(items: QuoteItemDisplay[]): QuoteTotals {
+    return calculateQuoteTotals(items, {
+      deliveryFee:     items.length && this.includeDeliveryFee ? QUOTE_DELIVERY_FEE : 0,
+      deliveryTaxRate: this.vatRate,
+      discountType:    this.discountType,
+      discountValue:   this.discountValue
+    });
   }
 
-  calcQuoteDiscount(q: QuoteDto): number {
-    if (!q.discountType || !q.discountValue || q.discountValue <= 0) return 0;
-    const sub = this.calcSubTotal(q);
-    return q.discountType === 'Percentage' ? sub * (q.discountValue / 100) : q.discountValue;
+  /** Totals for a saved quote: its "Delivery Fee" line is shown as the delivery fee. */
+  calcSavedTotals(q: QuoteDto): QuoteTotals {
+    return calculateSavedTotals(q.quoteItems || [], {
+      discountType:    q.discountType,
+      discountValue:   q.discountValue,
+      fallbackTaxRate: this.vatRate
+    });
   }
 
-  calcTax(q: QuoteDto): number {
-    const items = q.quoteItems || [];
-    const sub   = this.calcSubTotal(q);
-    const itemLevelDiscount = items.reduce((s, i) =>
-      s + (i.quantity * i.unitPrice * ((i.discountPercentage || 0) / 100)), 0);
-    const itemLevelTax = items.reduce((s, i) => {
-      const lineTotal = i.quantity * i.unitPrice;
-      const disc = lineTotal * ((i.discountPercentage || 0) / 100);
-      return s + ((lineTotal - disc) * ((i.taxRate || 0) / 100));
-    }, 0);
-    const afterItemDisc = sub - itemLevelDiscount;
-    const quoteDisc = this.calcQuoteDiscount(q);
-    if (quoteDisc > 0 && afterItemDisc > 0) {
-      return itemLevelTax * (1 - quoteDisc / afterItemDisc);
-    }
-    return itemLevelTax;
+  /**
+   * Ticks the checkbox when the saved quote has a "Delivery Fee" line. Call before
+   * ensureDefaultDeliveryFee() takes that line out of the item list.
+   */
+  protected restoreDeliveryFeeChoice(q: QuoteDto): void {
+    this.includeDeliveryFee = (q.quoteItems || []).some(i => isDeliveryFeeLine(i.description));
   }
 
-  calcTotal(q: QuoteDto): number {
-    const itemLevelDiscount = (q.quoteItems || []).reduce((s, i) =>
-      s + (i.quantity * i.unitPrice * ((i.discountPercentage || 0) / 100)), 0);
-    return this.calcSubTotal(q) - itemLevelDiscount - this.calcQuoteDiscount(q) + this.calcTax(q);
-  }
+  calcSubTotal(q: QuoteDto): number      { return this.calcSavedTotals(q).subtotal; }
+  calcDeliveryFee(q: QuoteDto): number   { return this.calcSavedTotals(q).deliveryFee; }
+  calcQuoteDiscount(q: QuoteDto): number { return this.calcSavedTotals(q).quoteDiscount; }
+  calcTax(q: QuoteDto): number           { return this.calcSavedTotals(q).totalTax; }
+  calcTotal(q: QuoteDto): number         { return this.calcSavedTotals(q).total; }
 
   // ── TrackBy functions ──────────────────────────────────────────────────────
 
@@ -1288,8 +1274,9 @@ export abstract class QuoteFormBase implements OnDestroy {
   }
 
   /**
-   * Every quote carries exactly one "Delivery Fee" line (Create Quote, Final Quote,
-   * Invoice and Instant Quote all apply this). Also drops a separate "Installation Fee"
+   * The delivery fee is not shown as a line item: it sits under the totals with a
+   * checkbox, and the API saves it as a "Delivery Fee" line when ticked. Takes any
+   * "Delivery Fee" line out of the item list, and drops a separate "Installation Fee"
    * line when the awning line is already Supply & Fit (the fee is inside that price).
    */
   protected ensureDefaultDeliveryFee(): void {
@@ -1298,31 +1285,16 @@ export abstract class QuoteFormBase implements OnDestroy {
     const supplyFitIncluded = /\bsupply\s*&\s*fit\b/i.test(baseItem?.description ?? '');
     const installationFeePattern = /^installation fee$/i;
     const items: QuoteItemDisplay[] = [];
-    let hasDeliveryFee = false;
     let hasInstallationFee = false;
 
     for (const item of currentItems) {
       const description = item.description.trim();
-      if (QUOTE_DELIVERY_FEE_PATTERN.test(description)) {
-        if (hasDeliveryFee) continue;
-        hasDeliveryFee = true;
-      }
+      if (isDeliveryFeeLine(description)) continue;
       if (installationFeePattern.test(description)) {
         if (supplyFitIncluded || hasInstallationFee) continue;
         hasInstallationFee = true;
       }
       items.push(item);
-    }
-
-    if (!hasDeliveryFee) {
-      items.push({
-        description: QUOTE_DELIVERY_FEE_DESCRIPTION,
-        quantity: 1,
-        unitPrice: QUOTE_DELIVERY_FEE,
-        taxRate: this.vatRate,
-        discountPercentage: 0,
-        amount: this.calculateAmount(1, QUOTE_DELIVERY_FEE, this.vatRate, 0)
-      });
     }
     this.quoteItemsSubject$.next(items);
   }

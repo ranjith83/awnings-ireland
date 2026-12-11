@@ -45,6 +45,8 @@ export interface ShowroomInvite {
   timeSlot: string;
   emailClient: boolean;
   assignedToUserId?: number | null;
+  /** Selects the customer email template. Defaults to 'Showroom' on the API. */
+  inviteType?: 'Showroom' | 'SiteVisit';
 }
 
 @Injectable({

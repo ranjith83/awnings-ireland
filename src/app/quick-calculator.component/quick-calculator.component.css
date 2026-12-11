@@ -101,6 +101,9 @@
   display: grid; grid-template-columns: repeat(auto-fit,minmax(200px,1fr)); gap: 12px;
 }
 .dimensions-row { align-items: start; }
+/* Width, Projection, Installation Fee and VAT share one row: fields fill their column */
+.dimensions-row .form-input,
+.dimensions-row .form-select { width: 100%; min-width: 0; box-sizing: border-box; }
 .addon-extras { margin-top: 12px; align-items: flex-end; }
 .form-group   { display: flex; flex-direction: column; }
 .form-group.small { max-width: 180px; }
@@ -122,7 +125,7 @@
 }
 
 .checkbox-label { display: flex; align-items: center; gap: 8px; font-size: 14px; color: #374151; cursor: pointer; }
-.checkbox-input { width: 18px; height: 18px; accent-color: #667eea; cursor: pointer; }
+.checkbox-input { width: 18px; height: 18px; accent-color: #667eea; cursor: pointer; flex-shrink: 0; }
 
 /* ── Table section ───────────────────────────────────────────────────── */
 .table-toolbar {
@@ -169,12 +172,12 @@
 }
 .btn-add:hover { background: #059669; transform: translateY(-1px); }
 
+/* Same red "Remove" button as Create Quote / Final Quote / Invoice */
 .btn-remove {
-  background: none; border: none; color: #ef4444;
-  font-size: 16px; cursor: pointer; padding: 2px 6px; border-radius: 4px; line-height: 1;
-  transition: background .15s;
+  padding: 6px 14px; background-color: #ef4444; color: #fff; border: none;
+  border-radius: 4px; font-size: 13px; cursor: pointer; transition: background-color .15s;
 }
-.btn-remove:hover { background: #fef2f2; }
+.btn-remove:hover { background-color: #dc2626; }
 
 /* ── Discount + Summary ───────────────────────────────────────────────── */
 .summary-section {
@@ -280,8 +283,15 @@
 .extras-addons-row .ral-block  { flex: 0 0 auto; min-width: 430px; }
 .extras-group { flex: 1 1 100px !important; }
 .addon-check-group    { flex: 0 0 auto; display: flex; flex-direction: column; max-width: 200px; }
-.installation-fee-group { flex: 0 0 30px; }
-.electrician-group    { flex: 1 1 180px; max-width: 240px; display: flex; flex-direction: column; }
+/* Checkbox add-ons size to their label and sit on the row's baseline, as on Create Quote
+   (the .extras-addons-row .form-group rule would otherwise squeeze them). */
+.extras-addons-row .addon-check-group,
+.extras-addons-row .electrician-group {
+  flex: 0 0 auto; min-width: 0; max-width: none;
+  display: flex; flex-direction: column; justify-content: flex-end;
+}
+.extras-addons-row .addon-check-group .checkbox-label,
+.extras-addons-row .electrician-group .checkbox-label { padding-bottom: 10px; white-space: nowrap; }
 
 /* ── Extras free-text ────────────────────────────────────────────────────── */
 .extras-row { display: flex; gap: 8px; }
