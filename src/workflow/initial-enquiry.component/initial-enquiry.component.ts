@@ -11,6 +11,7 @@ import { takeUntil, finalize, catchError } from 'rxjs/operators';
 import { WorkflowService, InitialEnquiryDto } from '../../service/workflow.service';
 import { EmailTaskService, EmailTask, SendTaskEmailPayload, SendDirectEmailPayload, TaskSourceType } from '../../service/email-task.service';
 import { SignatureService, UserSignatureDto } from '../../service/signature.service';
+import { AuthService } from '../../service/auth.service';
 import { PdfGenerationService, QuotePdfData } from '../../service/pdf-generation.service';
 import { InboxNotificationService } from '../../service/inbox-notification.service';
 import { CreateQuoteService, QuoteDto } from '../../service/create-quote.service';
@@ -258,7 +259,8 @@ export class InitialEnquiryComponent implements OnInit, OnDestroy {
     private pdfGenerationService: PdfGenerationService,
     private inboxNotif: InboxNotificationService,
     private createQuoteService: CreateQuoteService,
-    private customerService: CustomerService) {}
+    private customerService: CustomerService,
+    private authService: AuthService) {}
 
   ngOnInit() {
     this.loadUserSignatures();
@@ -349,6 +351,13 @@ export class InitialEnquiryComponent implements OnInit, OnDestroy {
 
   /** Hardcoded signature last applied by the template; lets us swap it once real signatures load. */
   private _fallbackSignature: string | null = null;
+
+  /** Built-in default signature, signed with the logged-in user's name. Used when they have no signature. */
+  private get defaultFallbackSignature(): string {
+    const u = this.authService.currentUserValue;
+    const name = [u?.firstName, u?.lastName].filter(Boolean).join(' ').trim();
+    return this.buildQuoteSignatureText(name || '[Salesperson Name]');
+  }
 
   // ── Signature builder modal ────────────────────────────────────────────────
 
@@ -663,7 +672,7 @@ Showroom: Unit 2, 52 Bracken Road, Sandyford, Dublin 18, D18 XF83`;
     } else {
       // Signatures not loaded yet (or none created) — use the built-in one;
       // loadUserSignatures() swaps it for the user's own when they arrive.
-      this.newSignature       = this.buildQuoteSignatureText('[Salesperson Name]');
+      this.newSignature       = this.defaultFallbackSignature;
       this._fallbackSignature = this.newSignature;
     }
   }
@@ -798,8 +807,9 @@ Showroom: Unit 2, 52 Bracken Road, Sandyford, Dublin 18, D18 XF83`;
           this.newCommentsHtml    = null;
           this.showCommentsPreview = false;
           const def = this.preferredSignature;
-          this.newSignature     = def?.signatureText  ?? '';
-          this.newSigFontFamily = def?.fontFamily     ?? 'georgia';
+          this.newSignature       = def?.signatureText ?? this.defaultFallbackSignature;
+          this.newSigFontFamily   = def?.fontFamily    ?? 'georgia';
+          this._fallbackSignature = def ? null : this.newSignature;
           this.pendingAttachments = [];
           this.includeSiteVisitInEmail = false;
           this.siteVisitPdfBase64 = null;
@@ -868,7 +878,7 @@ Showroom: Unit 2, 52 Bracken Road, Sandyford, Dublin 18, D18 XF83`;
     this.editingEnquiry    = { ...enquiry };
     this.editEmail         = enquiry.email;
     this.editComments      = enquiry.comments;
-    this.editSignature     = enquiry.signature ?? this.preferredSignature?.signatureText ?? '';
+    this.editSignature     = enquiry.signature ?? this.preferredSignature?.signatureText ?? this.defaultFallbackSignature;
     this.editSigFontFamily = this.preferredSignature?.fontFamily ?? 'georgia';
     this.sendEmailOnUpdate = false;
     this.editPendingAttachments = [];
@@ -1066,7 +1076,7 @@ Showroom: Unit 2, 52 Bracken Road, Sandyford, Dublin 18, D18 XF83`;
     const firstName   = (this.customerName || '').split(' ')[0].trim() || 'Customer';
     const model       = this.productName || '[Model Name]';
     const signature   = this.preferredSignature?.signatureText?.trim()
-                     || this.buildQuoteSignatureText('[Salesperson Name]');
+                     || this.defaultFallbackSignature;
     this.sendSubject  = `Quote for ${model} – Awnings of Ireland`;
     this.sendBody     = this.buildQuoteBodyText(model, firstName)
                       + '\n\n'
@@ -1150,7 +1160,16 @@ Showroom: Unit 2, 52 Bracken Road, Sandyford, Dublin 18, D18 XF83`;
   // ── Private helpers ────────────────────────────────────────────────────────
 
   private buildEmailBody(body: string, sig: string): string {
-    return sig?.trim() ? `${body}\n\n-- \n${sig.trim()}` : body;
+    if (!sig?.trim()) return body;
+    // Body from the Quill editor is HTML, where plain-text newlines collapse —
+    // render the signature as HTML so each line keeps its own line in the email.
+    // Same test the API uses (WrapPlainTextAsHtml): a body starting with '<' is sent as HTML as-is.
+    if (body.trimStart().startsWith('<')) {
+      const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      const sigHtml = esc(sig.trim()).replace(/\r?\n/g, '<br>');
+      return `${body}<p><br></p><p>${sigHtml}</p>`;
+    }
+    return `${body}\n\n${sig.trim()}`;
   }
 
   private dispatchDirectEmail(toEmail: string, subject: string, body: string,
