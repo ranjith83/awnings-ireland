@@ -309,12 +309,12 @@ export class InitialEnquiryComponent implements OnInit, OnDestroy {
       .subscribe({
         next: (sigs) => {
           this.userSignatures = sigs;
-          if (!this.newSignature) {
-            const def = sigs.find(s => s.isDefault);
-            if (def) {
-              this.newSignature     = def.signatureText;
-              this.newSigFontFamily = def.fontFamily ?? 'georgia';
-            }
+          // Replace an empty or built-in fallback signature with the user's own
+          // (default, else first created). A signature the user picked/typed is kept.
+          const preferred = this.preferredSignature;
+          if (preferred && (!this.newSignature.trim() || this.newSignature === this._fallbackSignature)) {
+            this.newSignature     = preferred.signatureText;
+            this.newSigFontFamily = preferred.fontFamily ?? 'georgia';
           }
           this.cdr.markForCheck();
         },
@@ -337,6 +337,18 @@ export class InitialEnquiryComponent implements OnInit, OnDestroy {
   get defaultSignature(): UserSignatureDto | undefined {
     return this.userSignatures.find(s => s.isDefault);
   }
+
+  /** The user's default signature; if none is marked default, the first one they created. */
+  get preferredSignature(): UserSignatureDto | undefined {
+    const def = this.defaultSignature;
+    if (def) return def;
+    const time = (s: UserSignatureDto) => s.dateCreated ? new Date(s.dateCreated).getTime() : Number.MAX_SAFE_INTEGER;
+    return [...this.userSignatures].sort((a, b) =>
+      (time(a) - time(b)) || ((a.signatureId ?? 0) - (b.signatureId ?? 0)))[0];
+  }
+
+  /** Hardcoded signature last applied by the template; lets us swap it once real signatures load. */
+  private _fallbackSignature: string | null = null;
 
   // ── Signature builder modal ────────────────────────────────────────────────
 
@@ -639,11 +651,31 @@ Showroom: Unit 2, 52 Bracken Road, Sandyford, Dublin 18, D18 XF83`;
     if (this.autoReplyLoaded) return;   // keep draft content if user already loaded it
     const firstName   = (this.customerName || '').split(' ')[0].trim() || 'Customer';
     const model       = this.productName || '[Model Name]';
-    const salesperson = this.userSignatures.find(s => s.isDefault)?.fullName?.trim()
-                     || this.userSignatures[0]?.fullName?.trim()
-                     || '[Salesperson Name]';
-    this.newComments  = this.buildQuoteBodyText(model, firstName);
-    this.newSignature = this.buildQuoteSignatureText(salesperson);
+    // The comments field is a Quill (HTML) editor: plain-text newlines would collapse
+    // into one paragraph, so convert each paragraph to its own <p>.
+    this.setNewCommentsHtml(this.plainTextToHtml(this.buildQuoteBodyText(model, firstName)));
+
+    const preferred = this.preferredSignature;
+    if (preferred) {
+      this.newSignature       = preferred.signatureText;
+      this.newSigFontFamily   = preferred.fontFamily ?? 'georgia';
+      this._fallbackSignature = null;
+    } else {
+      // Signatures not loaded yet (or none created) — use the built-in one;
+      // loadUserSignatures() swaps it for the user's own when they arrive.
+      this.newSignature       = this.buildQuoteSignatureText('[Salesperson Name]');
+      this._fallbackSignature = this.newSignature;
+    }
+  }
+
+  /** Converts blank-line-separated plain text into HTML paragraphs (single newlines → <br>). */
+  private plainTextToHtml(text: string): string {
+    const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    return text.split(/\n\s*\n/)
+      .map(p => p.trim())
+      .filter(p => p)
+      .map(p => `<p>${esc(p).replace(/\n/g, '<br>')}</p>`)
+      .join('');
   }
 
   loadEnquiries(workflowId: number) {
@@ -765,7 +797,7 @@ Showroom: Unit 2, 52 Bracken Road, Sandyford, Dublin 18, D18 XF83`;
           this.autoReplyLoaded    = false;
           this.newCommentsHtml    = null;
           this.showCommentsPreview = false;
-          const def = this.defaultSignature;
+          const def = this.preferredSignature;
           this.newSignature     = def?.signatureText  ?? '';
           this.newSigFontFamily = def?.fontFamily     ?? 'georgia';
           this.pendingAttachments = [];
@@ -836,8 +868,8 @@ Showroom: Unit 2, 52 Bracken Road, Sandyford, Dublin 18, D18 XF83`;
     this.editingEnquiry    = { ...enquiry };
     this.editEmail         = enquiry.email;
     this.editComments      = enquiry.comments;
-    this.editSignature     = enquiry.signature ?? this.defaultSignature?.signatureText ?? '';
-    this.editSigFontFamily = this.defaultSignature?.fontFamily ?? 'georgia';
+    this.editSignature     = enquiry.signature ?? this.preferredSignature?.signatureText ?? '';
+    this.editSigFontFamily = this.preferredSignature?.fontFamily ?? 'georgia';
     this.sendEmailOnUpdate = false;
     this.editPendingAttachments = [];
     this.showEditModal     = true;
@@ -1033,13 +1065,12 @@ Showroom: Unit 2, 52 Bracken Road, Sandyford, Dublin 18, D18 XF83`;
   applyQuoteTemplate(): void {
     const firstName   = (this.customerName || '').split(' ')[0].trim() || 'Customer';
     const model       = this.productName || '[Model Name]';
-    const salesperson = this.userSignatures.find(s => s.isDefault)?.fullName?.trim()
-                     || this.userSignatures[0]?.fullName?.trim()
-                     || '[Salesperson Name]';
+    const signature   = this.preferredSignature?.signatureText?.trim()
+                     || this.buildQuoteSignatureText('[Salesperson Name]');
     this.sendSubject  = `Quote for ${model} – Awnings of Ireland`;
     this.sendBody     = this.buildQuoteBodyText(model, firstName)
                       + '\n\n'
-                      + this.buildQuoteSignatureText(salesperson);
+                      + signature;
   }
 
   async generateSiteVisitQuotePdf(): Promise<void> {
