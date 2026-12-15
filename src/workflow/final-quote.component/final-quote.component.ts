@@ -49,6 +49,11 @@ export class FinalQuoteComponent extends QuoteFormBase implements OnInit {
     );
   }
 
+  /** True when a final quote has already been generated from this draft. */
+  hasFinalQuote(draft: QuoteDto): boolean {
+    return !!draft.isFinal || this.finalQuotesSubject$.value.some(fq => fq.draftQuoteId === draft.quoteId);
+  }
+
   get showForm(): boolean {
     return (this.selectedDraftQuote !== null && this.linkedFinalQuotes.length === 0)
       || this.editingFinalQuote !== null;

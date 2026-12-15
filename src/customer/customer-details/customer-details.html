@@ -69,6 +69,7 @@
           <th>EMAIL</th>
           <th>SITE ADDRESS</th>
           <th>SALESPERSON</th>
+          <th>LAST CORRESPONDENCE</th>
           <th class="actions-column"></th>
         </tr>
       </thead>
@@ -79,6 +80,9 @@
           <td>{{ customer.email }}</td>
           <td>{{ customer.siteAddress }}</td>
           <td>{{ customer.assignedSalesperson || '-' }}</td>
+          <td [title]="customer.lastCorrespondenceDate ? (customer.lastCorrespondenceDate | date:'d MMM yyyy, HH:mm') : 'No correspondence recorded'">
+            {{ customer.lastCorrespondenceDate ? (customer.lastCorrespondenceDate | date:'d MMM yyyy') : '-' }}
+          </td>
           <td class="actions-cell" (click)="$event.stopPropagation()">
             <div class="action-buttons">
               <button 
@@ -107,7 +111,7 @@
           </td>
         </tr>
         <tr *ngIf="(filteredCustomers$ | async)?.length === 0">
-          <td colspan="6" class="no-data">No customers found</td>
+          <td colspan="7" class="no-data">No customers found</td>
         </tr>
       </tbody>
     </table>
@@ -154,15 +158,15 @@
           <div class="cust-two-col" *ngIf="customerForm.get('residential')?.value">
             <div class="cust-field-row">
               <label class="cust-label">First Name <span class="required">*</span></label>
-              <input type="text" formControlName="contactFirstName" class="form-control" placeholder="First name"
-                [class.error]="customerForm.get('contactFirstName')?.touched && customerForm.get('contactFirstName')?.invalid" />
-              <span class="error-message" *ngIf="getError('contactFirstName')">{{ getError('contactFirstName') }}</span>
+              <input type="text" formControlName="firstName" class="form-control" placeholder="First name"
+                [class.error]="customerForm.get('firstName')?.touched && customerForm.get('firstName')?.invalid" />
+              <span class="error-message" *ngIf="getError('firstName')">{{ getError('firstName') }}</span>
             </div>
             <div class="cust-field-row">
               <label class="cust-label">Last Name <span class="required">*</span></label>
-              <input type="text" formControlName="contactLastName" class="form-control" placeholder="Last name"
-                [class.error]="customerForm.get('contactLastName')?.touched && customerForm.get('contactLastName')?.invalid" />
-              <span class="error-message" *ngIf="getError('contactLastName')">{{ getError('contactLastName') }}</span>
+              <input type="text" formControlName="lastName" class="form-control" placeholder="Last name"
+                [class.error]="customerForm.get('lastName')?.touched && customerForm.get('lastName')?.invalid" />
+              <span class="error-message" *ngIf="getError('lastName')">{{ getError('lastName') }}</span>
             </div>
           </div>
 
@@ -266,7 +270,7 @@
               <input type="checkbox" [(ngModel)]="addNewContact"
                 [ngModelOptions]="{standalone: true}"
                 (change)="onAddNewContactChange()" />
-              Add New Contact
+              Add Additional Contact (e.g. spouse / partner)
             </label>
           </div>
 

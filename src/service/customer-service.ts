@@ -18,6 +18,8 @@ export interface CustomerMainViewDto {
   mobilePhone: string;
   siteAddress: string;
   assignedSalesperson: string;
+  /** Newest enquiry entry or linked email for this customer (ISO string); null if none. */
+  lastCorrespondenceDate?: string | null;
 }
 
 export interface Customer {

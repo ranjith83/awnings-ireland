@@ -818,3 +818,56 @@
 }
 
 .auto-reply-body-textarea { min-height: 280px; resize: vertical; font-family: inherit; font-size: 13px; line-height: 1.6; }
+
+/* ── Top panel inner tabs: Enquiry History | Customer Emails ── */
+.ie-inner-tabs {
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid #e5e7eb;
+  margin-bottom: 14px;
+}
+.ie-inner-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 16px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: #6b7280;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  margin-bottom: -1px;
+}
+.ie-inner-tab:hover { color: #111827; }
+.ie-inner-tab.active {
+  color: #1d4ed8;
+  border-bottom-color: #1d4ed8;
+}
+.ie-inner-subtitle { margin: 0 0 10px; }
+
+/* ── Enquiry history pagination ── */
+.ie-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 4px 2px;
+  flex-wrap: wrap;
+}
+.ie-pagination-info { font-size: 13px; color: #6b7280; }
+.ie-pagination-controls { display: flex; gap: 4px; flex-wrap: wrap; }
+.ie-page-btn {
+  min-width: 32px;
+  padding: 5px 10px;
+  border: 1px solid #d1d5db;
+  border-radius: 6px;
+  background: #fff;
+  color: #374151;
+  font-size: 13px;
+  cursor: pointer;
+}
+.ie-page-btn:hover:not(:disabled) { background: #f3f4f6; }
+.ie-page-btn.active { background: #1d4ed8; border-color: #1d4ed8; color: #fff; }
+.ie-page-btn:disabled { opacity: .45; cursor: default; }

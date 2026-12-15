@@ -142,6 +142,10 @@ export class CustomerDetails implements OnInit, OnDestroy {
       email: ['', [Validators.required, Validators.email]],
       assignedSalespersonId: [null],
       assignedSalespersonName: [''],
+      // The customer's own name (residential), kept apart from the additional contact.
+      firstName: [''],
+      lastName: [''],
+      // Additional contact (e.g. spouse / partner), only used when "Add New Contact" is ticked.
       contactFirstName: [''],
       contactLastName: [''],
       contactPhone: [''],
@@ -166,8 +170,8 @@ export class CustomerDetails implements OnInit, OnDestroy {
       if (this.customerForm.get('residential')?.value) return;
       const parts = (value ?? '').trim().split(/\s+/);
       this.customerForm.patchValue({
-        contactFirstName: parts[0] ?? '',
-        contactLastName:  parts.length > 1 ? parts.slice(1).join(' ') : ''
+        firstName: parts[0] ?? '',
+        lastName:  parts.length > 1 ? parts.slice(1).join(' ') : ''
       }, { emitEvent: false });
     });
 
@@ -293,8 +297,10 @@ export class CustomerDetails implements OnInit, OnDestroy {
           eircode: fullCustomer.eircode || '',
           assignedSalespersonId: fullCustomer.assignedSalespersonId || null,
           assignedSalespersonName: fullCustomer.assignedSalespersonName || '',
-          contactFirstName: fullCustomer.firstName || contact?.firstName || '',
-          contactLastName: fullCustomer.lastName || contact?.lastName || '',
+          firstName: fullCustomer.firstName || '',
+          lastName: fullCustomer.lastName || '',
+          contactFirstName: contact?.firstName || '',
+          contactLastName: contact?.lastName || '',
           contactPhone: contact?.phone || '',
           contactEmail: contact?.email || ''
         });
@@ -390,15 +396,25 @@ export class CustomerDetails implements OnInit, OnDestroy {
     this.updateContactAndNameValidators();
   }
 
-  // Company Name is mandatory for commercial customers; First/Last Name is
-  // mandatory for residential customers (or whenever a contact is being added).
+  // Company Name is mandatory for commercial customers; the customer's First/Last
+  // Name is mandatory for residential customers; the contact's First/Last Name is
+  // mandatory only when a contact is being added.
   private updateContactAndNameValidators(): void {
     const residential = this.customerForm.get('residential')?.value;
 
     const nameCtrl = this.customerForm.get('name')!;
     nameCtrl.setValidators(residential ? [Validators.minLength(2)] : [Validators.required, Validators.minLength(2)]);
 
-    const contactNameRequired = residential || this.addNewContact;
+    const custFirstCtrl = this.customerForm.get('firstName')!;
+    const custLastCtrl = this.customerForm.get('lastName')!;
+    custFirstCtrl.setValidators(residential ? [Validators.required] : []);
+    custLastCtrl.setValidators(residential ? [Validators.required] : []);
+    if (!residential) {
+      custFirstCtrl.markAsUntouched();
+      custLastCtrl.markAsUntouched();
+    }
+
+    const contactNameRequired = this.addNewContact;
     const firstCtrl = this.customerForm.get('contactFirstName')!;
     const lastCtrl = this.customerForm.get('contactLastName')!;
     const phoneCtrl = this.customerForm.get('contactPhone')!;
@@ -418,7 +434,7 @@ export class CustomerDetails implements OnInit, OnDestroy {
       phoneCtrl.markAsUntouched();
     }
 
-    [nameCtrl, firstCtrl, lastCtrl, phoneCtrl, emailCtrl].forEach(c => c.updateValueAndValidity({ emitEvent: false }));
+    [nameCtrl, custFirstCtrl, custLastCtrl, firstCtrl, lastCtrl, phoneCtrl, emailCtrl].forEach(c => c.updateValueAndValidity({ emitEvent: false }));
   }
 
   private isDuplicateEmailError(error: Error): boolean {
@@ -462,13 +478,13 @@ export class CustomerDetails implements OnInit, OnDestroy {
     
     const isResidential = formValue.residential || false;
     const computedName = isResidential
-      ? `${formValue.contactFirstName} ${formValue.contactLastName}`.trim()
+      ? `${formValue.firstName} ${formValue.lastName}`.trim()
       : formValue.name;
 
     const newCustomer: CompanyWithContactDto = {
       name: computedName,
-      firstName: formValue.contactFirstName,
-      lastName: formValue.contactLastName,
+      firstName: formValue.firstName,
+      lastName: formValue.lastName,
       companyNumber: formValue.companyNumber,
       residential: isResidential,
       taxNumber: isResidential ? null : formValue.taxNumber,
@@ -541,8 +557,8 @@ export class CustomerDetails implements OnInit, OnDestroy {
     this.currentCustomerId = null;
     this.customerForm.patchValue({
       email: params['email'] || '',
-      contactFirstName: params['contactFirstName'] || '',
-      contactLastName: params['contactLastName'] || '',
+      firstName: params['contactFirstName'] || '',
+      lastName: params['contactLastName'] || '',
       name: params['companyName'] || '',
       residential: false,
       assignedSalespersonId: null
@@ -566,14 +582,14 @@ export class CustomerDetails implements OnInit, OnDestroy {
 
     const isResidential = formValue.residential || false;
     const computedName = isResidential
-      ? `${formValue.contactFirstName} ${formValue.contactLastName}`.trim()
+      ? `${formValue.firstName} ${formValue.lastName}`.trim()
       : formValue.name;
 
     const updateData: CompanyDto = {
       customerId: this.currentCustomerId,
       name: computedName,
-      firstName: formValue.contactFirstName,
-      lastName: formValue.contactLastName,
+      firstName: formValue.firstName,
+      lastName: formValue.lastName,
       companyNumber: formValue.companyNumber,
       residential: isResidential,
       taxNumber: isResidential ? null : formValue.taxNumber,
@@ -677,8 +693,10 @@ export class CustomerDetails implements OnInit, OnDestroy {
       address1: 'Address Line 1',
       mobile: 'Mobile',
       email: 'Email',
-      contactFirstName: 'First Name',
-      contactLastName: 'Last Name',
+      firstName: 'First Name',
+      lastName: 'Last Name',
+      contactFirstName: 'Contact First Name',
+      contactLastName: 'Contact Last Name',
       contactPhone: 'Phone',
       contactEmail: 'Email'
     };

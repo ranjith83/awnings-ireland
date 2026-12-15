@@ -347,3 +347,20 @@
 /* ── Field validation ─────────────────────────────────────────────────────── */
 .input-error { border-color: #ef4444 !important; box-shadow: 0 0 0 3px rgba(239,68,68,.12) !important; }
 .field-error { font-size: 12px; color: #dc2626; margin-top: 4px; }
+
+/* Drafts that already have a final quote */
+.existing-quotes-table tr.row-has-final td:first-child {
+  box-shadow: inset 3px 0 0 #16a34a;
+}
+.final-generated-badge {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 2px 8px;
+  border-radius: 10px;
+  background: #dcfce7;
+  color: #166534;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  vertical-align: middle;
+}

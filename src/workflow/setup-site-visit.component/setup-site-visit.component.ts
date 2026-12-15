@@ -178,8 +178,8 @@ export class SetupSiteVisitComponent implements OnInit, OnDestroy {
     { name: 'heightAvailable', label: 'Height Available', type: 'text', visibleFor: ['awning', 'roofSystem', 'blind', 'glassScreen', 'pergola', 'fabricWindBreaker', 'parasol', 'other'] },
     { name: 'wallType', label: 'Wall Type', type: 'dropdown', category: 'WallType', visibleFor: ['awning', 'roofSystem', 'blind', 'glassScreen', 'pergola', 'fabricWindBreaker', 'parasol', 'other'] },
     { name: 'externalInsulation', label: 'External Insulation', type: 'dropdown', category: 'ExternalInsulation', visibleFor: ['awning', 'roofSystem', 'blind', 'glassScreen', 'pergola', 'fabricWindBreaker', 'parasol', 'other'] },
-    { name: 'wallFinish', label: 'Wall Finish', type: 'dropdown', category: 'WallFinish', visibleFor: ['awning', 'roofSystem', 'blind', 'glassScreen', 'pergola', 'fabricWindBreaker', 'parasol', 'other'] },
     { name: 'wallThickness', label: 'Insulation Thickness', type: 'text', visibleFor: ['awning', 'roofSystem', 'blind', 'glassScreen', 'pergola', 'fabricWindBreaker', 'parasol', 'other'] },
+    { name: 'wallFinish', label: 'Wall Finish', type: 'dropdown', category: 'WallFinish', visibleFor: ['awning', 'roofSystem', 'blind', 'glassScreen', 'pergola', 'fabricWindBreaker', 'parasol', 'other'] },
     { name: 'specialBrackets', label: 'Special Brackets', type: 'dropdown', values: ['Yes', 'No'], visibleFor: ['awning', 'roofSystem', 'blind', 'glassScreen', 'pergola', 'fabricWindBreaker', 'parasol', 'other'] },
     { name: 'sideInfills', label: 'Side Infills', type: 'dropdown', category: 'SideInfills', visibleFor: ['roofSystem', 'blind', 'glassScreen', 'pergola', 'fabricWindBreaker', 'parasol', 'other'] },
     { name: 'flashingRequired', label: 'Wall Sealing Profile', type: 'dropdown', values: ['Yes', 'No'], visibleFor: ['awning', 'roofSystem', 'blind', 'glassScreen', 'pergola', 'fabricWindBreaker', 'parasol', 'other'] },
@@ -1031,6 +1031,14 @@ export class SetupSiteVisitComponent implements OnInit, OnDestroy {
       this.createEventError$.next('Please select start and end times.');
       return;
     }
+    // The customer's address may have loaded after the popup opened.
+    if (!this.newEventForm.location.trim()) {
+      this.newEventForm.location = [this.customerSiteAddress, this.customerEircode].filter(Boolean).join(', ');
+    }
+    if (!this.newEventForm.location.trim()) {
+      this.createEventError$.next("Please enter the site address. It's sent to the customer as the survey location.");
+      return;
+    }
 
     const { date, startTime, endTime, subject, location, description, assignedToUserId, emailClient } = this.newEventForm;
     const baseDate = this.parseDateKey(date);
@@ -1050,7 +1058,7 @@ export class SetupSiteVisitComponent implements OnInit, OnDestroy {
       customerName:  this.customerName || '',
       eventName:     subject,
       description:   description || subject,
-      location:      location || undefined,
+      location:      this.newEventForm.location.trim(),
       eventDate:     startDateTime,
       endDate:       endDateTime,
       timeSlot:      startTime,

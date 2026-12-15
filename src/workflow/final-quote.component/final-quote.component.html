@@ -38,8 +38,14 @@
             </thead>
             <tbody>
               <tr *ngFor="let q of draftQuotes$ | async; trackBy: trackByQuoteId"
-                  [class.row-selected]="selectedDraftQuote?.quoteId === q.quoteId">
-                <td class="quote-number-cell">{{ q.quoteNumber }}</td>
+                  [class.row-selected]="selectedDraftQuote?.quoteId === q.quoteId"
+                  [class.row-has-final]="hasFinalQuote(q)">
+                <td class="quote-number-cell">
+                  {{ q.quoteNumber }}
+                  <span class="final-generated-badge" *ngIf="hasFinalQuote(q)" title="A final quote has been generated from this draft — click View Final to see it">
+                    ✓ Final generated
+                  </span>
+                </td>
                 <td>{{ q.quoteDate | date:'dd/MM/yyyy' }}</td>
                 <td>{{ q.followUpDate | date:'dd/MM/yyyy' }}</td>
                 <td>€{{ calcSubTotal(q) | number:'1.2-2' }}</td>
@@ -52,7 +58,7 @@
                     class="btn-select-quote"
                     [class.btn-selected]="selectedDraftQuote?.quoteId === q.quoteId"
                     (click)="selectDraftQuote(q)">
-                    {{ selectedDraftQuote?.quoteId === q.quoteId ? 'Selected' : 'Select' }}
+                    {{ hasFinalQuote(q) ? 'View Final' : (selectedDraftQuote?.quoteId === q.quoteId ? 'Selected' : 'Select') }}
                   </button>
                 </td>
               </tr>
@@ -66,7 +72,7 @@
     </div>
 
     <!-- ══════════════════════ FINAL QUOTES GRID ══════════════════════════ -->
-    <!-- Shown only when the selected draft already has at least one final quote -->
+    <!-- Shown when the selected draft has a final quote (drafts with one are marked "Final generated") -->
     <ng-container *ngIf="selectedDraftQuote && linkedFinalQuotes.length > 0">
       <div class="form-section final-quotes-section">
         <h3 class="section-title">

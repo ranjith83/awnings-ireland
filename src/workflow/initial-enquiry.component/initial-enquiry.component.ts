@@ -18,6 +18,7 @@ import { CreateQuoteService, QuoteDto } from '../../service/create-quote.service
 import { Customer, CustomerService } from '../../service/customer-service';
 import { QUOTE_VAT_RATE } from '../quote.constants';
 import { calculateSavedTotals, withoutDeliveryFeeLines } from '../quote-totals';
+import { EMAIL_TEMPLATES, EmailTemplateContext, EmailTemplateKey, defaultTemplateForWorkflow, findEmailTemplate } from '../email-templates';
 
 export interface CustomerEmailRow {
   taskId: number; subject: string; fromEmail: string; fromName: string;
@@ -114,6 +115,8 @@ export class InitialEnquiryComponent implements OnInit, OnDestroy {
   customerName = ''; customerEmail = ''; productName = '';
   fromFollowUp: number | null = null;
   fromTask: number | null = null;
+  /** Inner tab of the top panel: the team's enquiry history, or the customer's emails. */
+  activeHistoryTab: 'history' | 'emails' = 'history';
 
   // ── Observable state ───────────────────────────────────────────────────────
   isLoadingEnquiries$ = new BehaviorSubject<boolean>(false);
@@ -179,6 +182,17 @@ export class InitialEnquiryComponent implements OnInit, OnDestroy {
   newSignature      = '';
   newSigFontFamily  = 'georgia';   // ← tracks active font for add-form textarea
   sendEmailOnAdd    = false;
+
+  // ── Email templates (one per workflow stage) ──────────────────────────────
+  readonly emailTemplates = EMAIL_TEMPLATES;
+  /** Template used for the Add Enquiry form; defaults to the workflow's current stage. */
+  selectedTemplateKey: EmailTemplateKey = 'initial_enquiry';
+  /** Subject for the email sent from the Add Enquiry form (editable). */
+  newSubject        = '';
+  /** Set once the user picks a template, so the stage default no longer overrides it. */
+  private templateChosenByUser = false;
+  /** Template last applied in the Send Email modal ('' = none). */
+  sendTemplateKey: EmailTemplateKey | '' = '';
 
   // ── Over-50-Km site visit quote ───────────────────────────────────────────
   includeSiteVisitInEmail        = false;
@@ -619,27 +633,33 @@ export class InitialEnquiryComponent implements OnInit, OnDestroy {
         const match = workflows.find((w: any) => w.workflowId === workflowId) ?? workflows[0];
         if (match?.productName) this.productName = match.productName;
         this.workflowProductId = match?.productId ?? null;
+        if (!this.templateChosenByUser) this.selectedTemplateKey = defaultTemplateForWorkflow(match);
         this.applyTemplateToEnquiryForm();
         this.cdr.markForCheck();
       });
   }
 
-  private buildQuoteBodyText(model: string, firstName: string): string {
-    return `Dear ${firstName},
+  private get templateContext(): EmailTemplateContext {
+    return {
+      firstName:    (this.customerName || '').split(' ')[0].trim() || 'Customer',
+      customerName: this.customerName || 'Customer',
+      model:        this.productName || '[Model Name]'
+    };
+  }
 
-Thank you for reaching out to us at Awnings of Ireland.
+  /** Subject of the template selected in the Add Enquiry form. */
+  private get selectedTemplateSubject(): string {
+    return findEmailTemplate(this.selectedTemplateKey).subject(this.templateContext);
+  }
 
-Please find attached a quote for the ${model}. Additionally, I've included some information about the ${model} and attached a brochure for your reference.
-
-These awnings are manufactured in Germany. The aluminium powder-coated cassette is designed to withstand rain without any risk of rust.
-
-The awning can endure winds of up to 40 km/h when fully extended. With our self-cleaning fabric, your new awning will require minimal maintenance.
-
-You can choose from a range of RAL colours for the frame, as well as over 250 fabric options. The awning also features an integrated drainage system to keep you dry and shaded underneath.
-
-Please note that all quotations are subject to a site visit. If you're ready to schedule a site survey, feel free to contact me.
-
-Alternatively, we have a showroom located in Sandyford, and I would be happy to assist you with our full range of products if you would like to visit.`;
+  /** The user picked a template in the Add Enquiry form: replace body and subject (signature kept). */
+  onTemplateChange(key: EmailTemplateKey): void {
+    this.selectedTemplateKey  = key;
+    this.templateChosenByUser = true;
+    this.autoReplyLoaded      = false;   // an explicit choice replaces any loaded auto-reply draft
+    const t = findEmailTemplate(key);
+    this.setNewCommentsHtml(this.plainTextToHtml(t.body(this.templateContext)));
+    this.newSubject = t.subject(this.templateContext);
   }
 
   private buildQuoteSignatureText(salesperson: string): string {
@@ -657,12 +677,12 @@ Showroom: Unit 2, 52 Bracken Road, Sandyford, Dublin 18, D18 XF83`;
   }
 
   private applyTemplateToEnquiryForm(): void {
+    if (!this.templateChosenByUser || !this.newSubject.trim()) this.newSubject = this.selectedTemplateSubject;
     if (this.autoReplyLoaded) return;   // keep draft content if user already loaded it
-    const firstName   = (this.customerName || '').split(' ')[0].trim() || 'Customer';
-    const model       = this.productName || '[Model Name]';
+    const template = findEmailTemplate(this.selectedTemplateKey);
     // The comments field is a Quill (HTML) editor: plain-text newlines would collapse
     // into one paragraph, so convert each paragraph to its own <p>.
-    this.setNewCommentsHtml(this.plainTextToHtml(this.buildQuoteBodyText(model, firstName)));
+    this.setNewCommentsHtml(this.plainTextToHtml(template.body(this.templateContext)));
 
     const preferred = this.preferredSignature;
     if (preferred) {
@@ -694,6 +714,7 @@ Showroom: Unit 2, 52 Bracken Road, Sandyford, Dublin 18, D18 XF83`;
       .subscribe({
         next: (data) => {
           this.enquiries = data;
+          this.historyPage = 1;
           if (!this.newEmail && data.length) {
             const first = data.find(e => e.email);
             if (first) { this.newEmail = first.email; this.customerEmail = first.email; }
@@ -784,6 +805,7 @@ Showroom: Unit 2, 52 Bracken Road, Sandyford, Dublin 18, D18 XF83`;
     const emailToSend     = this.newEmail.trim();
     const commentsToSend  = this.newComments.trim();
     const signatureToSend = this.newSignature.trim();
+    const subjectToSend   = this.newSubject.trim() || this.selectedTemplateSubject;
     const shouldSend      = this.sendEmailOnAdd;
     const svBase64        = shouldAttachSiteVisit ? this.siteVisitPdfBase64 : null;
     const svFileName      = `SiteVisitQuote_${this.customerName.replace(/\s+/g, '_')}.pdf`;
@@ -802,7 +824,9 @@ Showroom: Unit 2, 52 Bracken Road, Sandyford, Dublin 18, D18 XF83`;
         next: (saved) => {
           // Replace synthetic pending entry with the real saved record
           this.enquiries = [saved, ...this.enquiries.filter(e => e.enquiryId != null)];
+          this.historyPage = 1;   // show the new (newest) record
           this.newComments        = '';
+          this.newSubject         = this.selectedTemplateSubject;
           this.autoReplyLoaded    = false;
           this.newCommentsHtml    = null;
           this.showCommentsPreview = false;
@@ -823,7 +847,7 @@ Showroom: Unit 2, 52 Bracken Road, Sandyford, Dublin 18, D18 XF83`;
             const body = this.buildEmailBody(commentsToSend, signatureToSend);
             this.emailTaskService.sendTaskEmail(pendingTaskId, {
               toEmail: emailToSend,
-              subject: `Re: Initial Enquiry – ${this.customerName}`,
+              subject: subjectToSend,
               body,
               attachments: attachsToSend.length
                 ? attachsToSend.map(a => ({ fileName: a.fileName, base64Content: a.base64Content, contentType: a.contentType }))
@@ -835,7 +859,7 @@ Showroom: Unit 2, 52 Bracken Road, Sandyford, Dublin 18, D18 XF83`;
               error: () => this.showError('Enquiry saved, but the reply email could not be sent.')
             });
           } else if (shouldSend && emailToSend) {
-            this.dispatchDirectEmail(emailToSend, `Re: Initial Enquiry – ${this.customerName}`,
+            this.dispatchDirectEmail(emailToSend, subjectToSend,
               this.buildEmailBody(commentsToSend, signatureToSend), attachsToSend, undefined, brochureProductIds);
           }
         },
@@ -1072,15 +1096,15 @@ Showroom: Unit 2, 52 Bracken Road, Sandyford, Dublin 18, D18 XF83`;
     this.showSendModal = true; this.notificationService.error('');
   }
 
-  applyQuoteTemplate(): void {
-    const firstName   = (this.customerName || '').split(' ')[0].trim() || 'Customer';
-    const model       = this.productName || '[Model Name]';
-    const signature   = this.preferredSignature?.signatureText?.trim()
-                     || this.defaultFallbackSignature;
-    this.sendSubject  = `Quote for ${model} – Awnings of Ireland`;
-    this.sendBody     = this.buildQuoteBodyText(model, firstName)
-                      + '\n\n'
-                      + signature;
+  /** Fills the Send Email modal from a template (body + signature, and subject). */
+  applySendTemplate(key: EmailTemplateKey | ''): void {
+    this.sendTemplateKey = key;
+    if (!key) return;
+    const t         = findEmailTemplate(key);
+    const signature = this.preferredSignature?.signatureText?.trim()
+                   || this.defaultFallbackSignature;
+    this.sendSubject = t.subject(this.templateContext);
+    this.sendBody    = t.body(this.templateContext).trimEnd() + '\n\n' + signature;
   }
 
   async generateSiteVisitQuotePdf(): Promise<void> {
@@ -1136,6 +1160,7 @@ Showroom: Unit 2, 52 Bracken Road, Sandyford, Dublin 18, D18 XF83`;
   closeSendModal() {
     this.showSendModal = false; this.sendModalTaskId = null;
     this.sendSubject = this.sendBody = this.sendToEmail = '';
+    this.sendTemplateKey = '';
     this.sendPendingAttachments = [];
   }
 
@@ -1205,9 +1230,40 @@ Showroom: Unit 2, 52 Bracken Road, Sandyford, Dublin 18, D18 XF83`;
     return this.enquiries[0] ?? null;
   }
 
-  /** Only real saved enquiries (email was sent); excludes the synthetic pending-task entry. */
+  /** Only real saved enquiries (email was sent); excludes the synthetic pending-task entry. Newest first. */
   get sentEnquiries(): InitialEnquiryDto[] {
-    return this.enquiries.filter(e => e.enquiryId != null);
+    const time = (e: InitialEnquiryDto) => e.dateCreated ? new Date(e.dateCreated).getTime() : 0;
+    return this.enquiries
+      .filter(e => e.enquiryId != null)
+      .sort((a, b) => (time(b) - time(a)) || ((b.enquiryId ?? 0) - (a.enquiryId ?? 0)));
+  }
+
+  // ── Enquiry history pagination ─────────────────────────────────────────────
+  readonly historyPageSize = 3;
+  historyPage = 1;
+
+  get historyTotalPages(): number {
+    return Math.max(1, Math.ceil(this.sentEnquiries.length / this.historyPageSize));
+  }
+
+  /** Current page of the history (clamped, so deleting the last row of a page still shows rows). */
+  get pagedEnquiries(): InitialEnquiryDto[] {
+    const page  = Math.min(this.historyPage, this.historyTotalPages);
+    const start = (page - 1) * this.historyPageSize;
+    return this.sentEnquiries.slice(start, start + this.historyPageSize);
+  }
+
+  /** Row number across all pages (1 = newest). */
+  historyRowNumber(i: number): number {
+    return (Math.min(this.historyPage, this.historyTotalPages) - 1) * this.historyPageSize + i + 1;
+  }
+
+  goToHistoryPage(page: number): void {
+    this.historyPage = Math.min(Math.max(1, page), this.historyTotalPages);
+  }
+
+  get historyPageNumbers(): number[] {
+    return Array.from({ length: this.historyTotalPages }, (_, i) => i + 1);
   }
 
   loadAutoReplyIntoComments(): void {

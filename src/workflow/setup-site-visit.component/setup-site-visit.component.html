@@ -500,6 +500,14 @@
           rows="3"></textarea>
       </div>
 
+      <!-- Site address: where the surveyor goes; shown as the location in the customer's email -->
+      <div class="cal-modal-field">
+        <label>Site Address <span class="required">*</span></label>
+        <input type="text" class="form-control" [(ngModel)]="newEventForm.location"
+          placeholder="Customer's property address and Eircode" />
+        <small class="cal-modal-hint">Sent to the customer as the survey location. Check it before booking.</small>
+      </div>
+
       <!-- Assigned To -->
       <div class="cal-modal-field">
         <label>Assigned To</label>

@@ -18,53 +18,129 @@
 
   <!-- ── Alerts ────────────────────────────────────────────────────── -->
   <!-- ═══════════════════════════════════════════════════════════════
-       SECTION 1 — CUSTOMER EMAILS
+       SECTION 1 — ENQUIRY HISTORY | CUSTOMER EMAILS (tabbed)
   ═══════════════════════════════════════════════════════════════════ -->
   <div class="section-card">
-    <div class="section-header">
-      <div class="section-title-row">
-        <svg class="section-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+    <div class="ie-inner-tabs" role="tablist">
+      <button type="button" role="tab" class="ie-inner-tab" [class.active]="activeHistoryTab === 'history'"
+        [attr.aria-selected]="activeHistoryTab === 'history'" (click)="activeHistoryTab = 'history'">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="15" height="15">
+          <path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/>
+          <polyline points="14 2 14 8 20 8"/>
+          <line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/>
+        </svg>
+        Enquiry History
+        <span class="badge-count">{{ sentEnquiries.length }}</span>
+      </button>
+      <button type="button" role="tab" class="ie-inner-tab" [class.active]="activeHistoryTab === 'emails'"
+        [attr.aria-selected]="activeHistoryTab === 'emails'" (click)="activeHistoryTab = 'emails'">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="15" height="15">
           <path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/>
           <polyline points="22,6 12,13 2,6"/>
         </svg>
-        <h3 class="section-title">Customer Emails</h3>
+        Customer Emails
         <span class="badge-count">{{ customerEmails.length }}</span>
-      </div>
-      <p class="section-subtitle">Emails linked to <strong>{{ customerName || 'this customer' }}</strong></p>
+      </button>
     </div>
-    <div class="loading-row" *ngIf="isLoadingEmails$ | async">
-      <div class="spinner"></div><span>Loading emails…</span>
-    </div>
-    <div class="table-wrapper" *ngIf="(isLoadingEmails$ | async) === false">
-      <table class="data-table" *ngIf="customerEmails.length; else noEmails">
-        <thead>
-          <tr><th>SUBJECT</th><th>FROM</th><th>TYPE</th><th>PRIORITY</th><th>STATUS</th><th>DATE</th><th class="col-actions">ACTIONS</th></tr>
-        </thead>
-        <tbody>
-          <tr *ngFor="let row of customerEmails; trackBy: trackByEmail">
-            <td class="col-subject" [title]="row.subject">{{ row.subject }}</td>
-            <td class="col-from"><div class="from-name">{{ row.fromName }}</div><div class="from-email">{{ row.fromEmail }}</div></td>
-            <td><span class="type-chip">{{ getCategoryLabel(row.category || row.taskType) }}</span></td>
-            <td><span [class]="getPriorityClass(row.priority)">{{ row.priority }}</span></td>
-            <td><span [class]="getStatusClass(row.status)">{{ row.status }}</span></td>
-            <td class="col-date">{{ row.dateAdded | date:'dd MMM yyyy' }}</td>
-            <td class="col-actions">
-              <button class="btn-icon btn-view" (click)="openEmailPreview(row)">
-                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M1 8s2.5-5 7-5 7 5 7 5-2.5 5-7 5-7-5-7-5z"/><circle cx="8" cy="8" r="2"/></svg>View
-              </button>
-              <button class="btn-icon btn-reply" (click)="openSendModal(row)">
-                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="14,2 2,8 14,14"/><polyline points="2,8 8,8 8,14"/></svg>Reply
-              </button>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-      <ng-template #noEmails>
-        <div class="empty-state">
-          <svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 12h48c2.2 0 4 1.8 4 4v32c0 2.2-1.8 4-4 4H8c-2.2 0-4-1.8-4-4V16c0-2.2 1.8-4 4-4z"/><polyline points="60,16 32,36 4,16"/></svg>
-          <p>No emails found for this customer.</p>
+
+    <!-- Tab 1: Enquiry History -->
+    <div *ngIf="activeHistoryTab === 'history'" role="tabpanel">
+      <div class="loading-row" *ngIf="isLoadingEnquiries$ | async"><div class="spinner"></div><span>Loading enquiries…</span></div>
+      <div class="table-wrapper" *ngIf="(isLoadingEnquiries$ | async) === false">
+        <table class="data-table" *ngIf="sentEnquiries.length; else noEnquiries">
+          <thead>
+            <tr><th>#</th><th>EMAIL</th><th>COMMENTS</th><th>ATTACHMENTS</th><th>DATE ADDED</th><th>ADDED BY</th><th class="col-actions">ACTIONS</th></tr>
+          </thead>
+          <tbody>
+            <ng-container *ngFor="let enq of pagedEnquiries; let i = index; trackBy: trackByEnquiry">
+            <tr>
+              <td class="col-index">{{ historyRowNumber(i) }}</td>
+              <td class="col-email-small">{{ enq.email }}</td>
+              <td class="col-comments" [title]="stripHtml(enq.comments)">
+                <div class="comment-html-cell" [innerHTML]="safeHtml(enq.comments)"></div>
+              </td>
+              <td class="col-attachments">
+                <ng-container *ngIf="getEnquiryAttachments(enq) as atts">
+                  <span class="ie-no-attach" *ngIf="!atts.length">—</span>
+                  <div class="ie-attach-pills" *ngIf="atts.length">
+                    <button class="ie-attach-pill" *ngFor="let a of atts" [title]="a.fileName + ' (' + formatBytes(a.sizeBytes) + ')'" (click)="downloadEnquiryAttachment(a)">{{ fileIcon(a.contentType) }} {{ a.fileName }}</button>
+                  </div>
+                </ng-container>
+              </td>
+              <td class="col-date">{{ enq.dateCreated | date:'dd MMM yyyy, HH:mm' }}</td>
+              <td class="col-user">{{ enq.createdBy || '—' }}</td>
+              <td class="col-actions">
+                <button class="btn-icon btn-view" (click)="viewEnquiryHtml(enq)" *ngIf="enq.comments">
+                  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="8" cy="8" r="3"/><path d="M1 8s2.5-5 7-5 7 5 7 5-2.5 5-7 5-7-5-7-5z"/></svg>View
+                </button>
+                <button class="btn-icon btn-edit" (click)="openEditModal(enq)">
+                  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M11.5 2.5a1.414 1.414 0 012 2L5 13H2v-3L11.5 2.5z"/></svg>Edit
+                </button>
+                <button class="btn-icon btn-delete" (click)="openDeleteModal(enq)">
+                  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="2,4 14,4"/><path d="M5 4V2h6v2"/><path d="M3 4l1 10h8l1-10"/><line x1="6" y1="7" x2="6" y2="11"/><line x1="10" y1="7" x2="10" y2="11"/></svg>Delete
+                </button>
+              </td>
+            </tr>
+            </ng-container>
+          </tbody>
+        </table>
+        <div class="ie-pagination" *ngIf="sentEnquiries.length > historyPageSize">
+          <span class="ie-pagination-info">
+            {{ historyRowNumber(0) }}–{{ historyRowNumber(pagedEnquiries.length - 1) }} of {{ sentEnquiries.length }}
+          </span>
+          <div class="ie-pagination-controls">
+            <button type="button" class="ie-page-btn" (click)="goToHistoryPage(historyPage - 1)" [disabled]="historyPage <= 1" title="Newer">‹ Prev</button>
+            <button type="button" class="ie-page-btn" *ngFor="let p of historyPageNumbers"
+              [class.active]="p === historyPage" (click)="goToHistoryPage(p)">{{ p }}</button>
+            <button type="button" class="ie-page-btn" (click)="goToHistoryPage(historyPage + 1)" [disabled]="historyPage >= historyTotalPages" title="Older">Next ›</button>
+          </div>
         </div>
-      </ng-template>
+        <ng-template #noEnquiries>
+          <div class="empty-state">
+            <svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 8h40a4 4 0 014 4v32a4 4 0 01-4 4H12a4 4 0 01-4-4V12a4 4 0 014-4z"/><line x1="20" y1="24" x2="44" y2="24"/><line x1="20" y1="32" x2="44" y2="32"/><line x1="20" y1="40" x2="32" y2="40"/></svg>
+            <p>No enquiries recorded yet. Add one below.</p>
+          </div>
+        </ng-template>
+      </div>
+    </div>
+
+    <!-- Tab 2: Customer Emails -->
+    <div *ngIf="activeHistoryTab === 'emails'" role="tabpanel">
+      <p class="section-subtitle ie-inner-subtitle">Emails linked to <strong>{{ customerName || 'this customer' }}</strong></p>
+      <div class="loading-row" *ngIf="isLoadingEmails$ | async">
+        <div class="spinner"></div><span>Loading emails…</span>
+      </div>
+      <div class="table-wrapper" *ngIf="(isLoadingEmails$ | async) === false">
+        <table class="data-table" *ngIf="customerEmails.length; else noEmails">
+          <thead>
+            <tr><th>SUBJECT</th><th>FROM</th><th>TYPE</th><th>PRIORITY</th><th>STATUS</th><th>DATE</th><th class="col-actions">ACTIONS</th></tr>
+          </thead>
+          <tbody>
+            <tr *ngFor="let row of customerEmails; trackBy: trackByEmail">
+              <td class="col-subject" [title]="row.subject">{{ row.subject }}</td>
+              <td class="col-from"><div class="from-name">{{ row.fromName }}</div><div class="from-email">{{ row.fromEmail }}</div></td>
+              <td><span class="type-chip">{{ getCategoryLabel(row.category || row.taskType) }}</span></td>
+              <td><span [class]="getPriorityClass(row.priority)">{{ row.priority }}</span></td>
+              <td><span [class]="getStatusClass(row.status)">{{ row.status }}</span></td>
+              <td class="col-date">{{ row.dateAdded | date:'dd MMM yyyy' }}</td>
+              <td class="col-actions">
+                <button class="btn-icon btn-view" (click)="openEmailPreview(row)">
+                  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M1 8s2.5-5 7-5 7 5 7 5-2.5 5-7 5-7-5-7-5z"/><circle cx="8" cy="8" r="2"/></svg>View
+                </button>
+                <button class="btn-icon btn-reply" (click)="openSendModal(row)">
+                  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="14,2 2,8 14,14"/><polyline points="2,8 8,8 8,14"/></svg>Reply
+                </button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <ng-template #noEmails>
+          <div class="empty-state">
+            <svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 12h48c2.2 0 4 1.8 4 4v32c0 2.2-1.8 4-4 4H8c-2.2 0-4-1.8-4-4V16c0-2.2 1.8-4 4-4z"/><polyline points="60,16 32,36 4,16"/></svg>
+            <p>No emails found for this customer.</p>
+          </div>
+        </ng-template>
+      </div>
     </div>
   </div>
 
@@ -84,6 +160,21 @@
       <div class="form-group">
         <label class="form-label">Customer Email</label>
         <input type="email" class="form-input" [(ngModel)]="newEmail" placeholder="customer@example.com" [disabled]="(isSaving$ | async) === true" />
+      </div>
+
+      <!-- Template + Subject -->
+      <div class="ie-two-col" style="margin-top:14px;">
+        <div class="form-group ie-col">
+          <label class="form-label">Email Template</label>
+          <select class="form-input" [ngModel]="selectedTemplateKey" (ngModelChange)="onTemplateChange($event)"
+            [disabled]="(isSaving$ | async) === true" title="Replaces the comments with the chosen template (your signature is kept)">
+            <option *ngFor="let t of emailTemplates" [ngValue]="t.key">{{ t.label }}</option>
+          </select>
+        </div>
+        <div class="form-group ie-col">
+          <label class="form-label">Subject</label>
+          <input type="text" class="form-input" [(ngModel)]="newSubject" placeholder="Email subject" [disabled]="(isSaving$ | async) === true" />
+        </div>
       </div>
 
       <!-- Side-by-side: Comments | Signature -->
@@ -241,69 +332,6 @@
           </button>
         </div>
       </div>
-    </div>
-  </div>
-
-  <!-- ═══════════════════════════════════════════════════════════════
-       SECTION 3 — ENQUIRY HISTORY
-  ═══════════════════════════════════════════════════════════════════ -->
-  <div class="section-card" *ngIf="sentEnquiries.length || (isLoadingEnquiries$ | async)">
-    <div class="section-header">
-      <div class="section-title-row">
-        <svg class="section-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/>
-          <polyline points="14 2 14 8 20 8"/>
-          <line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/>
-        </svg>
-        <h3 class="section-title">Enquiry History</h3>
-        <span class="badge-count">{{ sentEnquiries.length }}</span>
-      </div>
-    </div>
-    <div class="loading-row" *ngIf="isLoadingEnquiries$ | async"><div class="spinner"></div><span>Loading enquiries…</span></div>
-    <div class="table-wrapper" *ngIf="(isLoadingEnquiries$ | async) === false">
-      <table class="data-table" *ngIf="sentEnquiries.length; else noEnquiries">
-        <thead>
-          <tr><th>#</th><th>EMAIL</th><th>COMMENTS</th><th>ATTACHMENTS</th><th>DATE ADDED</th><th>ADDED BY</th><th class="col-actions">ACTIONS</th></tr>
-        </thead>
-        <tbody>
-          <ng-container *ngFor="let enq of sentEnquiries; let i = index; trackBy: trackByEnquiry">
-          <tr>
-            <td class="col-index">{{ i + 1 }}</td>
-            <td class="col-email-small">{{ enq.email }}</td>
-            <td class="col-comments" [title]="stripHtml(enq.comments)">
-              <div class="comment-html-cell" [innerHTML]="safeHtml(enq.comments)"></div>
-            </td>
-            <td class="col-attachments">
-              <ng-container *ngIf="getEnquiryAttachments(enq) as atts">
-                <span class="ie-no-attach" *ngIf="!atts.length">—</span>
-                <div class="ie-attach-pills" *ngIf="atts.length">
-                  <button class="ie-attach-pill" *ngFor="let a of atts" [title]="a.fileName + ' (' + formatBytes(a.sizeBytes) + ')'" (click)="downloadEnquiryAttachment(a)">{{ fileIcon(a.contentType) }} {{ a.fileName }}</button>
-                </div>
-              </ng-container>
-            </td>
-            <td class="col-date">{{ enq.dateCreated | date:'dd MMM yyyy, HH:mm' }}</td>
-            <td class="col-user">{{ enq.createdBy || '—' }}</td>
-            <td class="col-actions">
-              <button class="btn-icon btn-view" (click)="viewEnquiryHtml(enq)" *ngIf="enq.comments">
-                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="8" cy="8" r="3"/><path d="M1 8s2.5-5 7-5 7 5 7 5-2.5 5-7 5-7-5-7-5z"/></svg>View
-              </button>
-              <button class="btn-icon btn-edit" (click)="openEditModal(enq)">
-                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M11.5 2.5a1.414 1.414 0 012 2L5 13H2v-3L11.5 2.5z"/></svg>Edit
-              </button>
-              <button class="btn-icon btn-delete" (click)="openDeleteModal(enq)">
-                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="2,4 14,4"/><path d="M5 4V2h6v2"/><path d="M3 4l1 10h8l1-10"/><line x1="6" y1="7" x2="6" y2="11"/><line x1="10" y1="7" x2="10" y2="11"/></svg>Delete
-              </button>
-            </td>
-          </tr>
-          </ng-container>
-        </tbody>
-      </table>
-      <ng-template #noEnquiries>
-        <div class="empty-state">
-          <svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 8h40a4 4 0 014 4v32a4 4 0 01-4 4H12a4 4 0 01-4-4V12a4 4 0 014-4z"/><line x1="20" y1="24" x2="44" y2="24"/><line x1="20" y1="32" x2="44" y2="32"/><line x1="20" y1="40" x2="32" y2="40"/></svg>
-          <p>No enquiries recorded yet. Add one above.</p>
-        </div>
-      </ng-template>
     </div>
   </div>
 
@@ -611,9 +639,10 @@
       <div class="modal-field">
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
           <label class="modal-label" style="margin-bottom:0">Message <span class="required">*</span></label>
-          <button type="button" class="btn-icon btn-reply" style="font-size:12px;padding:4px 10px;" (click)="applyQuoteTemplate()" [disabled]="(isSendingEmail$ | async) === true">
-            📋 Quote Template
-          </button>
+          <select class="modal-input" style="width:auto;font-size:12px;padding:4px 8px;" [ngModel]="sendTemplateKey" (ngModelChange)="applySendTemplate($event)" [disabled]="(isSendingEmail$ | async) === true" title="Fill the subject and message from a template">
+            <option [ngValue]="''">📋 Use a template…</option>
+            <option *ngFor="let t of emailTemplates" [ngValue]="t.key">{{ t.label }}</option>
+          </select>
         </div>
         <textarea class="modal-input modal-textarea" [(ngModel)]="sendBody" placeholder="Type your message…" rows="10" [disabled]="(isSendingEmail$ | async) === true"></textarea>
       </div>
