@@ -136,8 +136,8 @@ export class FollowUpListComponent implements OnInit, OnDestroy {
    * automatically calls DismissActiveForWorkflowAsync → the follow-up is
    * dismissed with reason "Replied" and disappears from the list on next load.
    */
-  navigateToEnquiry(followUp: FollowUpDto): void {
-    if (followUp.isDismissed) return;
+  navigateToEnquiry(followUp: FollowUpDto | null): void {
+    if (!followUp || followUp.isDismissed) return;
     this.nav.go(['/workflow/initial-enquiry'], {
       queryParams: {
         workflowId:    followUp.workflowId,
@@ -168,6 +168,13 @@ export class FollowUpListComponent implements OnInit, OnDestroy {
     this.emailPreviewFollowUp = followUp;
     this.showEmailPreviewModal = true;
     this.cdr.markForCheck();
+  }
+
+  /** Modal "Open Initial Enquiry": keep the follow-up before closing clears it. */
+  openEnquiryFromModal(): void {
+    const followUp = this.emailPreviewFollowUp;
+    this.closeEmailPreviewModal();
+    if (followUp) this.navigateToEnquiry(followUp);
   }
 
   closeEmailPreviewModal(): void {

@@ -29,6 +29,7 @@ import {
   QUOTE_DELIVERY_FEE, QUOTE_NON_EXTRAS_PATTERN, formatCmAsMetres,
 } from './quote.constants';
 import { QuoteTotals, calculateQuoteTotals, calculateSavedTotals, isDeliveryFeeLine } from './quote-totals';
+import { QuoteModelSummary, quoteModelSummary, utcDate } from './quote-summary';
 
 export interface QuoteItemDisplay {
   id?: number;            // client-side marker for addon slot management
@@ -1143,6 +1144,11 @@ export abstract class QuoteFormBase implements OnDestroy {
   calcQuoteDiscount(q: QuoteDto): number { return this.calcSavedTotals(q).quoteDiscount; }
   calcTax(q: QuoteDto): number           { return this.calcSavedTotals(q).totalTax; }
   calcTotal(q: QuoteDto): number         { return this.calcSavedTotals(q).total; }
+
+  /** Model and size for the quotes grids, e.g. "Markilux 6000" / "4m x 3m". */
+  quoteSummary(q: QuoteDto): QuoteModelSummary { return quoteModelSummary(q, this.selectedProductName || ''); }
+  /** When the quote was created, as a real UTC instant for the date pipe. */
+  quoteCreatedAt(q: QuoteDto): Date | null { return utcDate(q.createdAt); }
 
   // ── TrackBy functions ──────────────────────────────────────────────────────
 

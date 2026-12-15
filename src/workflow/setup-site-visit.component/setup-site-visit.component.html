@@ -135,9 +135,11 @@
                 [class.clickable]="!day.isPast || day.isToday"
                 (click)="selectDay(day)"
                 (dblclick)="openAddEventModal(day)"
-                [title]="day.isBusy ? day.events.length + ' event(s)' : (day.isFree && day.isCurrentMonth ? 'Free' : '')">
+                [title]="day.isCurrentMonth
+                  ? (day.isBusy ? day.events.length + ' event(s)' : (day.isFree ? 'Free' : ''))
+                  : (day.isBusy ? day.events.length + ' event(s) · ' : '') + 'Click to show ' + (day.date | date:'MMMM')">
                 <span class="cal-day-num">{{ day.dayNumber }}</span>
-                <span class="cal-event-dot" *ngIf="day.isBusy && day.isCurrentMonth"></span>
+                <span class="cal-event-dot" *ngIf="day.isBusy"></span>
               </div>
             </div>
           </div>

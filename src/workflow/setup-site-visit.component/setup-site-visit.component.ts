@@ -393,6 +393,7 @@ export class SetupSiteVisitComponent implements OnInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.cancelPendingMonthSwitch();
     this.cancelCalendar$.next();
     this.cancelCalendar$.complete();
     this.destroy$.next();
@@ -538,6 +539,7 @@ export class SetupSiteVisitComponent implements OnInit, OnDestroy {
   }
 
   prevMonth(): void {
+    this.cancelPendingMonthSwitch();
     const d = new Date(this.calendarViewDate);
     d.setMonth(d.getMonth() - 1);
     this.calendarViewDate = d;
@@ -547,6 +549,7 @@ export class SetupSiteVisitComponent implements OnInit, OnDestroy {
   }
 
   nextMonth(): void {
+    this.cancelPendingMonthSwitch();
     const d = new Date(this.calendarViewDate);
     d.setMonth(d.getMonth() + 1);
     this.calendarViewDate = d;
@@ -569,11 +572,16 @@ export class SetupSiteVisitComponent implements OnInit, OnDestroy {
     // Render empty skeleton grid immediately
     this.buildCalendarGrid(viewDate, []);
 
+    // Fetch the whole visible grid, not just the month: the leading/trailing
+    // days of the neighbouring months are shown (and bookable) too, e.g.
+    // 1 January appears in the December view.
     const year = viewDate.getFullYear();
     const month = viewDate.getMonth();
-    const pad = (n: number) => String(n).padStart(2, '0');
-    const startStr = `${year}-${pad(month + 1)}-01`;
-    const endStr   = `${year}-${pad(month + 1)}-${pad(new Date(year, month + 1, 0).getDate())}`;
+    const gridStart = new Date(year, month, 1 - new Date(year, month, 1).getDay());
+    const lastDay   = new Date(year, month + 1, 0);
+    const gridEnd   = new Date(year, month, lastDay.getDate() + (6 - lastDay.getDay()));
+    const startStr = this.toDateKey(gridStart);
+    const endStr   = this.toDateKey(gridEnd);
 
     this.outlookCalendarService.getCalendarEvents(startStr, endStr)
       .pipe(
@@ -623,7 +631,30 @@ export class SetupSiteVisitComponent implements OnInit, OnDestroy {
     if (found) this.selectedDateEvents$.next(found.events);
   }
 
+  /**
+   * Bookings made on this screen that Outlook may not return yet. They are
+   * merged into the grid until a fetch includes them.
+   */
+  private recentBookings: any[] = [];
+
+  private addBookedEventToCalendar(subject: string, start: Date, end: Date): void {
+    // start/end come from parseTimeSlot, whose UTC value is the local clock
+    // time: drop the "Z" to get the same local format Outlook returns.
+    const toLocal = (d: Date) => d.toISOString().replace('Z', '');
+    this.recentBookings.push({ subject, start: { dateTime: toLocal(start) }, end: { dateTime: toLocal(end) } });
+    this.buildCalendarGrid(this.calendarViewDate, this.calendarEvents$.getValue());
+    this.refreshSelectedDay();
+  }
+
+  private mergeRecentBookings(rawEvents: any[]): any[] {
+    const startMs = (ev: any) => new Date(ev.start?.dateTime ?? ev.start).getTime();
+    this.recentBookings = this.recentBookings.filter(b =>
+      !rawEvents.some(ev => ev.subject === b.subject && startMs(ev) === startMs(b)));
+    return this.recentBookings.length ? [...rawEvents, ...this.recentBookings] : rawEvents;
+  }
+
   private buildCalendarGrid(viewDate: Date, rawEvents: any[]): void {
+    rawEvents = this.mergeRecentBookings(rawEvents);
     const today = new Date();
     today.setHours(0, 0, 0, 0);
 
@@ -698,6 +729,32 @@ export class SetupSiteVisitComponent implements OnInit, OnDestroy {
     this.selectedDate = day.date;
     this.selectedDateEvents$.next(day.events);
     this.buildCalendarGrid(this.calendarViewDate, this.calendarEvents$.getValue());
+
+    // A day from the previous/next month: show that month, as Outlook does. Wait
+    // briefly first: this click may be the start of a double-click, and switching
+    // now would redraw the grid so the second click lands on a different date.
+    this.cancelPendingMonthSwitch();
+    if (!day.isCurrentMonth) {
+      this.monthSwitchTimer = setTimeout(() => this.showMonthOf(day.date), this.monthSwitchDelayMs);
+    }
+  }
+
+  private monthSwitchTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly monthSwitchDelayMs = 350;
+  /** When the last delayed month switch happened (ms), see openAddEventModal. */
+  private lastMonthSwitchAt = 0;
+
+  private cancelPendingMonthSwitch(): void {
+    if (this.monthSwitchTimer) { clearTimeout(this.monthSwitchTimer); this.monthSwitchTimer = null; }
+  }
+
+  /** Shows the month containing `date`, keeping `date` selected. */
+  private showMonthOf(date: Date): void {
+    this.monthSwitchTimer = null;
+    this.lastMonthSwitchAt = Date.now();
+    this.calendarViewDate = new Date(date.getFullYear(), date.getMonth(), 1);
+    this.selectedDate = date;
+    this.loadCalendarMonth(this.calendarViewDate);
   }
 
   get selectedDateLabel(): string {
@@ -998,8 +1055,17 @@ export class SetupSiteVisitComponent implements OnInit, OnDestroy {
   // ── Calendar event creation ────────────────────────────────────────────────
 
   openAddEventModal(day: CalendarDay): void {
+    // A slow double-click can straddle a month switch: its second click then lands
+    // on a different date in the new grid. Ignore it rather than book that date.
+    if (Date.now() - this.lastMonthSwitchAt < 600) return;
     if (day.isPast && !day.isToday) return;
     this.selectDay(day);
+    // Booking a previous/next-month day: the grid already holds its events, so open
+    // the popup now and show that month straight away instead of after the delay.
+    if (!day.isCurrentMonth) {
+      this.cancelPendingMonthSwitch();
+      this.showMonthOf(day.date);
+    }
     const dateKey = this.toDateKey(day.date);
     const addressParts = [this.customerSiteAddress, this.customerEircode].filter(Boolean);
     this.newEventForm = {
@@ -1010,7 +1076,8 @@ export class SetupSiteVisitComponent implements OnInit, OnDestroy {
       location: addressParts.join(', '),
       description: addressParts.join(', '),
       assignedToUserId: this.currentUserId,
-      emailClient: !!this.customerEmail
+      // Off by default: staff tick it when the customer should get the email.
+      emailClient: false
     };
     this.createEventError$.next('');
     this.createEventSuccess$.next('');
@@ -1082,6 +1149,10 @@ export class SetupSiteVisitComponent implements OnInit, OnDestroy {
           // create-showroom-invite already wrote the ShowroomInvite row that
           // powers the Site Survey "Scheduled" tab — just refresh the badge.
           this.siteVisitService.refreshPendingCount();
+
+          // Show the new booking straight away: Outlook can take a few seconds
+          // to return a new event, so the re-fetch below may not include it yet.
+          this.addBookedEventToCalendar(subject, startDateTime, endDateTime);
 
           // Delay so Graph API has time to index the new event before re-fetching
           setTimeout(() => this.loadCalendarMonth(this.calendarViewDate), 800);

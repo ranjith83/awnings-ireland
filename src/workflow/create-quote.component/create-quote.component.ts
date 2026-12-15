@@ -74,6 +74,8 @@ export class CreateQuoteComponent extends QuoteFormBase implements OnInit {
         this.customerPostalCode = params['customerPostalCode'] || '';
 
         const paramWorkflowId = params['workflowId'] ? +params['workflowId'] : null;
+        // Opened from the workflow page's Quotes panel: highlight that quote once loaded.
+        this.highlightQuoteId = params['quoteId'] ? +params['quoteId'] : null;
 
         if (!this.customerId) {
           this.notificationService.error('No customer selected. Please select a customer first.');
@@ -115,10 +117,20 @@ export class CreateQuoteComponent extends QuoteFormBase implements OnInit {
           this.draftQuotesSubject$.next(quotes.filter(q => !q.draftQuoteId));
           this.finalQuotesSubject$.next(quotes.filter(q =>  !!q.draftQuoteId));
           this.cdr.markForCheck();
+          this.scrollToHighlightedQuote();
         }),
         catchError(() => { this.notificationService.error('Failed to load quotes'); return of([]); }),
         finalize(() => { this.isLoadingQuotes$.next(false); this.cdr.markForCheck(); })
       ).subscribe();
+  }
+
+  /** Draft row to highlight (?quoteId=, from the workflow page's Quotes panel). */
+  highlightQuoteId: number | null = null;
+
+  private scrollToHighlightedQuote() {
+    if (!this.highlightQuoteId) return;
+    setTimeout(() => document.getElementById(`draft-quote-${this.highlightQuoteId}`)
+      ?.scrollIntoView({ behavior: 'smooth', block: 'center' }));
   }
 
   resetFormPartial() {

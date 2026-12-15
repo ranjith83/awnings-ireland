@@ -364,3 +364,9 @@
   white-space: nowrap;
   vertical-align: middle;
 }
+
+/* Quotes grids: model + size, created date + time */
+.quote-model-cell .quote-model { display: block; font-weight: 600; color: #1e293b; }
+.quote-model-cell .quote-size { display: block; font-size: 0.8em; color: #64748b; }
+.quote-created-cell { white-space: nowrap; }
+.quote-created-cell .quote-time { margin-left: 6px; color: #64748b; }

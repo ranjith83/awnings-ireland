@@ -98,6 +98,8 @@ export class FinalQuoteComponent extends QuoteFormBase implements OnInit {
         this.customerPostalCode = params['customerPostalCode'] || '';
 
         const paramWorkflowId = params['workflowId'] ? +params['workflowId'] : null;
+        // Opened from the workflow page's Quotes panel: pick out that quote once loaded.
+        this.focusQuoteId = params['quoteId'] ? +params['quoteId'] : null;
         let workflowId = 0;
 
         if (!this.customerId) {
@@ -138,6 +140,7 @@ export class FinalQuoteComponent extends QuoteFormBase implements OnInit {
         tap(quotes => {
           this.draftQuotesSubject$.next(quotes.filter(q => !q.draftQuoteId));
           this.finalQuotesSubject$.next(quotes.filter(q => !!q.draftQuoteId));
+          this.selectFocusedQuote(quotes);
         }),
         catchError(() => { this.notificationService.error('Failed to load existing quotes'); return of([]); }),
         finalize(() => this.isLoadingQuotes$.next(false))
@@ -193,6 +196,20 @@ export class FinalQuoteComponent extends QuoteFormBase implements OnInit {
   // standard width), identical to Create Quote / Instant Quote / Invoice.
 
   // ── Draft quote selection ──────────────────────────────────────────────────
+
+  /** Quote to pick out after loading (?quoteId=, from the workflow page's Quotes panel). */
+  private focusQuoteId: number | null = null;
+
+  /** Selects the draft for the focused quote: for a final, its draft, which shows the final grid. */
+  private selectFocusedQuote(quotes: QuoteDto[]) {
+    if (!this.focusQuoteId) return;
+    const focused = quotes.find(q => q.quoteId === this.focusQuoteId);
+    if (!focused) return;
+    this.focusQuoteId = null;
+    const draftId = focused.draftQuoteId || focused.quoteId;
+    const draft = quotes.find(q => q.quoteId === draftId && !q.draftQuoteId);
+    if (draft) this.selectDraftQuote(draft);
+  }
 
   selectDraftQuote(quote: QuoteDto) {
     this.syncWorkflowSelectionForQuote(quote);

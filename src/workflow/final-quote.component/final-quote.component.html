@@ -26,7 +26,8 @@
             <thead>
               <tr>
                 <th>QUOTE NUMBER</th>
-                <th>DATE</th>
+                <th>MODEL</th>
+                <th>CREATED</th>
                 <th>FOLLOW-UP DATE</th>
                 <th>SUBTOTAL</th>
                 <th>DISCOUNT</th>
@@ -46,7 +47,16 @@
                     ✓ Final generated
                   </span>
                 </td>
-                <td>{{ q.quoteDate | date:'dd/MM/yyyy' }}</td>
+                <td class="quote-model-cell">
+                  <ng-container *ngIf="quoteSummary(q) as m">
+                    <span class="quote-model">{{ m.model || '—' }}</span>
+                    <span class="quote-size" *ngIf="m.size">{{ m.size }}</span>
+                  </ng-container>
+                </td>
+                <td class="quote-created-cell">
+                  {{ (quoteCreatedAt(q) || q.quoteDate) | date:'dd/MM/yyyy' }}
+                  <span class="quote-time">{{ quoteCreatedAt(q) | date:'HH:mm' }}</span>
+                </td>
                 <td>{{ q.followUpDate | date:'dd/MM/yyyy' }}</td>
                 <td>€{{ calcSubTotal(q) | number:'1.2-2' }}</td>
                 <td>{{ calcQuoteDiscount(q) > 0 ? ('€' + (calcQuoteDiscount(q) | number:'1.2-2')) : '—' }}</td>
@@ -82,7 +92,8 @@
           <thead>
             <tr>
               <th>QUOTE NUMBER</th>
-              <th>DATE</th>
+              <th>MODEL</th>
+              <th>CREATED</th>
               <th>FOLLOW-UP DATE</th>
               <th>SUBTOTAL</th>
               <th>DISCOUNT</th>
@@ -96,7 +107,16 @@
             <tr *ngFor="let fq of linkedFinalQuotes; trackBy: trackByQuoteId"
                 [class.row-selected]="editingFinalQuote?.quoteId === fq.quoteId">
               <td class="quote-number-cell">{{ fq.quoteNumber }}</td>
-              <td>{{ fq.quoteDate | date:'dd/MM/yyyy' }}</td>
+              <td class="quote-model-cell">
+                  <ng-container *ngIf="quoteSummary(fq) as m">
+                    <span class="quote-model">{{ m.model || '—' }}</span>
+                    <span class="quote-size" *ngIf="m.size">{{ m.size }}</span>
+                  </ng-container>
+                </td>
+                <td class="quote-created-cell">
+                  {{ (quoteCreatedAt(fq) || fq.quoteDate) | date:'dd/MM/yyyy' }}
+                  <span class="quote-time">{{ quoteCreatedAt(fq) | date:'HH:mm' }}</span>
+                </td>
               <td>{{ fq.followUpDate | date:'dd/MM/yyyy' }}</td>
               <td>€{{ calcSubTotal(fq) | number:'1.2-2' }}</td>
               <td>{{ calcQuoteDiscount(fq) > 0 ? ('€' + (calcQuoteDiscount(fq) | number:'1.2-2')) : '—' }}</td>

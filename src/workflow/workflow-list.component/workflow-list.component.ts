@@ -2,7 +2,7 @@ import { ChangeDetectionStrategy, ChangeDetectorRef, Component, OnInit, OnDestro
 import { CommonModule } from '@angular/common';
 import { ActivatedRoute, Router } from '@angular/router';
 import { FormsModule } from '@angular/forms';
-import { BehaviorSubject, Observable, Subject, combineLatest } from 'rxjs';
+import { BehaviorSubject, Observable, Subject, combineLatest, forkJoin, of } from 'rxjs';
 import { takeUntil, catchError, finalize, map, switchMap } from 'rxjs/operators';
 import {
   WorkflowService,
@@ -28,6 +28,21 @@ export type StageStatus = 'pending' | 'completed';
 
 import { NotificationService } from '../../service/notification.service';
 import { NavService } from '../../service/nav.service';
+import { CreateQuoteService, QuoteDto } from '../../service/create-quote.service';
+import { quoteModelSummary, utcDate } from '../quote-summary';
+import { calculateSavedTotals } from '../quote-totals';
+import { QUOTE_VAT_RATE } from '../quote.constants';
+
+/** One row of the Quotes panel: a saved quote from any of the customer's workflows. */
+export interface CustomerQuoteRow {
+  quote: QuoteDto;
+  workflow: WorkflowDto;
+  isFinal: boolean;
+  model: string;
+  size: string;
+  created: Date | null;
+  total: number;
+}
 @Component({
   selector: 'app-workflow-list',
   standalone: true,
@@ -106,7 +121,8 @@ export class WorkflowListComponent implements OnInit, OnDestroy {
     private workflowService: WorkflowService,
     private notificationService: NotificationService,
     private cdr: ChangeDetectorRef,
-    private nav: NavService) {}
+    private nav: NavService,
+    private createQuoteService: CreateQuoteService) {}
 
   ngOnInit() {
     this.route.queryParams.pipe(takeUntil(this.destroy$)).subscribe(params => {
@@ -181,10 +197,78 @@ export class WorkflowListComponent implements OnInit, OnDestroy {
       map(workflows => workflows.map(w => ({ ...w, dateAdded: new Date(w.dateAdded) }))),
       finalize(() => this.isLoading$.next(false))
     ).subscribe({
-      next: (workflows) => { this.workflowsSubject$.next(workflows); this.calculateTotalPages(workflows.length); },
+      next: (workflows) => { this.workflowsSubject$.next(workflows); this.calculateTotalPages(workflows.length); this.loadCustomerQuotes(workflows); },
       error: () => this.notificationService.error('Failed to load workflows. Please try again.')
     });
   }
+
+  // ── Quotes panel ──────────────────────────────────────────────────────────
+  // Every quote sent to this customer, across all their workflows, newest
+  // first: answers "which quote did we send?" without opening each workflow.
+
+  customerQuotes: CustomerQuoteRow[] = [];
+  isLoadingQuotes = false;
+  quoteSearch = '';
+  showAllQuotes = false;
+  readonly quotesPreviewCount = 5;
+  private quotesLoad$ = new Subject<void>();
+
+  private loadCustomerQuotes(workflows: WorkflowDto[]) {
+    this.quotesLoad$.next();   // drop a load still in flight for an older list
+    if (!workflows.length) { this.customerQuotes = []; this.cdr.markForCheck(); return; }
+
+    this.isLoadingQuotes = true;
+    forkJoin(workflows.map(w =>
+      this.createQuoteService.getQuotesByWorkflowId(w.workflowId).pipe(
+        map(quotes => quotes.map(q => this.toQuoteRow(q, w))),
+        catchError(() => of([] as CustomerQuoteRow[]))
+      )
+    )).pipe(
+      takeUntil(this.quotesLoad$),
+      takeUntil(this.destroy$),
+      finalize(() => { this.isLoadingQuotes = false; this.cdr.markForCheck(); })
+    ).subscribe(rows => {
+      this.customerQuotes = rows.flat().sort((a, b) =>
+        (b.created?.getTime() ?? 0) - (a.created?.getTime() ?? 0));
+    });
+  }
+
+  private toQuoteRow(q: QuoteDto, w: WorkflowDto): CustomerQuoteRow {
+    const { model, size } = quoteModelSummary(q, w.productName);
+    return {
+      quote: q,
+      workflow: w,
+      isFinal: !!q.draftQuoteId || !!q.isFinal,
+      model,
+      size,
+      created: utcDate(q.createdAt) ?? utcDate(q.quoteDate as string),
+      total: calculateSavedTotals(q.quoteItems || [], {
+        discountType: q.discountType, discountValue: q.discountValue, fallbackTaxRate: QUOTE_VAT_RATE
+      }).total
+    };
+  }
+
+  /** Rows matching the search box, then trimmed to the preview unless "Show all". */
+  get filteredQuotes(): CustomerQuoteRow[] {
+    const term = this.quoteSearch.trim().toLowerCase();
+    return term
+      ? this.customerQuotes.filter(r =>
+          [r.quote.quoteNumber, r.model, r.size, r.workflow.workflowName]
+            .some(v => (v || '').toLowerCase().includes(term)))
+      : this.customerQuotes;
+  }
+
+  get visibleQuotes(): CustomerQuoteRow[] {
+    const rows = this.filteredQuotes;
+    return this.showAllQuotes || this.quoteSearch.trim() ? rows : rows.slice(0, this.quotesPreviewCount);
+  }
+
+  /** Finals open on Final Quote, drafts on Create Quote, with the quote picked out. */
+  openQuote(row: CustomerQuoteRow) {
+    this.selectWorkflow(row.workflow, row.isFinal ? 'final-quote' : 'create-quote', { quoteId: row.quote.quoteId });
+  }
+
+  trackByQuoteRow = (_i: number, r: CustomerQuoteRow) => r.quote.quoteId;
 
   // ── Cascade select handlers ───────────────────────────────────────────────
 
@@ -223,8 +307,8 @@ export class WorkflowListComponent implements OnInit, OnDestroy {
 
   /** Tooltip text for each state. */
   stageTooltip(label: string, status: StageStatus): string {
-    if (status === 'completed') return `${label}: Completed ✓`;
-    return `${label}: In progress`;
+    if (status === 'completed') return `${label}: Completed ✓ (click to open)`;
+    return `${label}: In progress (click to open)`;
   }
 
   // ── Add workflow ──────────────────────────────────────────────────────────
@@ -235,25 +319,48 @@ export class WorkflowListComponent implements OnInit, OnDestroy {
       this.clearMessagesAfterDelay(); return;
     }
 
-    const supplier    = this.currentSuppliers.find(s => s.supplierId === this.selectedSupplier);
     const productType = this.currentProductTypes.find(pt => pt.productTypeId === this.selectedProductType);
     const product     = this.currentProducts.find(p => p.productId === this.selectedProduct);
 
-    // Duplicate check — same supplier + productType + product for this customer
+    // A customer can order the same product more than once (e.g. two awnings
+    // of the same model for different walls), so a duplicate is allowed after
+    // confirmation and is numbered to tell the workflows apart.
     const existing = this.workflowsSubject$.value;
-    const isDuplicate = existing.some(w =>
+    const sameProductCount = existing.filter(w =>
       w.supplierId    === this.selectedSupplier &&
       w.productTypeId === this.selectedProductType &&
       w.productId     === this.selectedProduct
-    );
-    if (isDuplicate) {
-      this.notificationService.error(
-        `A workflow for "${productType?.description || ''} - ${product?.productName || ''}" already exists for this customer.`
-      );
-      this.clearMessagesAfterDelay(); return;
-    }
+    ).length;
+    const baseName = `${productType?.description || ''} - ${product?.productName || ''}`.trim();
 
-    const autoName = `${productType?.description || ''} - ${product?.productName || ''}`.trim();
+    if (sameProductCount > 0) {
+      this.duplicateWorkflowPrompt = { baseName, newName: `${baseName} (${sameProductCount + 1})` };
+      this.cdr.markForCheck();
+      return;
+    }
+    this.createWorkflow(baseName);
+  }
+
+  /** Set while the "same product again?" confirmation modal is open. */
+  duplicateWorkflowPrompt: { baseName: string; newName: string } | null = null;
+
+  confirmDuplicateWorkflow() {
+    const prompt = this.duplicateWorkflowPrompt;
+    this.duplicateWorkflowPrompt = null;
+    if (prompt) this.createWorkflow(prompt.newName);
+  }
+
+  cancelDuplicateWorkflow() {
+    this.duplicateWorkflowPrompt = null;
+    this.cdr.markForCheck();
+  }
+
+  private createWorkflow(autoName: string) {
+    if (!this.selectedSupplier || !this.selectedProductType || !this.selectedProduct || !this.customerId) return;
+
+    const supplier    = this.currentSuppliers.find(s => s.supplierId === this.selectedSupplier);
+    const productType = this.currentProductTypes.find(pt => pt.productTypeId === this.selectedProductType);
+    const product     = this.currentProducts.find(p => p.productId === this.selectedProduct);
 
     const dto: WorkflowDto = {
       workflowId: 0,
@@ -407,7 +514,38 @@ export class WorkflowListComponent implements OnInit, OnDestroy {
 
   // ── Navigate on row click ─────────────────────────────────────────────────
 
-  selectWorkflow(workflow: WorkflowDto) {
+  /** Stage columns in customer-journey order, with their workflow routes. */
+  private static readonly STAGE_ROUTES: { path: string; done: (w: WorkflowDto) => boolean }[] = [
+    { path: 'initial-enquiry',  done: w => !!w.initialEnquiryCompleted },
+    { path: 'create-quote',     done: w => !!w.createQuotationCompleted },
+    { path: 'invite-showroom',  done: w => !!w.inviteShowRoomCompleted },
+    { path: 'setup-site-visit', done: w => !!w.setupSiteVisitCompleted },
+    { path: 'final-quote',      done: w => !!w.finalQuoteCompleted },
+    { path: 'invoice',          done: w => !!w.invoiceSentCompleted },
+  ];
+
+  /**
+   * Where the customer is in their journey: the stage after the furthest one
+   * completed. Invite Showroom is skipped because most customers only get a
+   * site survey; it is still reachable by clicking its dot or tab.
+   */
+  private currentStagePath(workflow: WorkflowDto): string {
+    const stages = WorkflowListComponent.STAGE_ROUTES;
+    let furthest = -1;
+    stages.forEach((s, i) => { if (s.done(workflow)) furthest = i; });
+    if (furthest === stages.length - 1) return stages[furthest].path;
+    let next = furthest + 1;
+    if (stages[next].path === 'invite-showroom') next++;
+    return stages[next].path;
+  }
+
+  /** A stage dot was clicked: open that stage rather than the row's default. */
+  openStage(workflow: WorkflowDto, stagePath: string, event: MouseEvent) {
+    event.stopPropagation();
+    this.selectWorkflow(workflow, stagePath);
+  }
+
+  selectWorkflow(workflow: WorkflowDto, stagePath?: string, extraParams: Record<string, any> = {}) {
     const selected: SelectedWorkflow = {
       id: workflow.workflowId, productId: workflow.productId,
       product: workflow.productName, description: workflow.description,
@@ -431,7 +569,8 @@ export class WorkflowListComponent implements OnInit, OnDestroy {
     if (this.taskId)        qp['taskId']        = this.taskId;
     if (this.fromFollowUp)  qp['fromFollowUp']  = this.fromFollowUp;
     if (this.fromTask)      qp['fromTask']      = this.fromTask;
-    this.nav.go(['/workflow/initial-enquiry'], { queryParams: qp });
+    Object.assign(qp, extraParams);
+    this.nav.go([`/workflow/${stagePath ?? this.currentStagePath(workflow)}`], { queryParams: qp });
   }
 
   // ── Pagination ────────────────────────────────────────────────────────────

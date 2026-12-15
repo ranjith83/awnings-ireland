@@ -1285,3 +1285,12 @@
 /* ── Field validation ─────────────────────────────────────────────────────── */
 .input-error { border-color: #ef4444 !important; box-shadow: 0 0 0 3px rgba(239,68,68,.12) !important; }
 .field-error { font-size: 12px; color: #dc2626; margin-top: 4px; }
+
+/* Draft quotes grid: model + size, created date + time */
+.quote-model-cell .quote-model { display: block; font-weight: 600; color: #1e293b; }
+.quote-model-cell .quote-size { display: block; font-size: 0.8em; color: #64748b; }
+.quote-created-cell { white-space: nowrap; }
+.quote-created-cell .quote-time { margin-left: 6px; color: #64748b; }
+
+/* Quote opened from the workflow page's Quotes panel */
+.existing-quotes-table tr.row-highlight td { background: #fef9c3; }
