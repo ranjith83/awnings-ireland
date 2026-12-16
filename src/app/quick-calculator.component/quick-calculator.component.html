@@ -370,8 +370,8 @@
                        [(ngModel)]="includeCorrosionProtection" (change)="onCorrosionProtectionChange()">
                 <span>Corrosion Protection (2.5x non-standard RAL)</span>
               </label>
-              <input *ngIf="includeCorrosionProtection" type="number" class="form-input extras-price"
-                     [(ngModel)]="corrosionProtectionPrice" placeholder="€" min="0" step="0.01" readonly>
+              <input *ngIf="includeCorrosionProtection" type="text" class="form-input extras-price"
+                     [value]="corrosionProtectionPrice | number:'1.2-2'" placeholder="€" readonly>
             </div>
           </div>
 

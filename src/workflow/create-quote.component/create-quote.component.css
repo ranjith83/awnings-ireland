@@ -189,10 +189,13 @@
 }
 
 .corrosion-price-input {
-  width: 80px !important;
+  /* Room for a 4-digit price with pence (e.g. "1,234.50") after the 15px side padding. */
+  width: 110px !important;
   min-width: 0 !important;
-  max-width: 80px !important;
-  flex: 0 0 80px !important;
+  max-width: 110px !important;
+  flex: 0 0 110px !important;
+  padding-left: 10px !important;
+  padding-right: 10px !important;
 }
 
 .form-label {
