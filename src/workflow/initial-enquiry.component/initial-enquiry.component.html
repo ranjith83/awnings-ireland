@@ -280,12 +280,12 @@
       </div>
 
       <div class="form-footer">
-        <label class="checkbox-label" *ngIf="!latestEnquiry?.pendingTaskId">
-          <input type="checkbox" [(ngModel)]="sendEmailOnAdd" [disabled]="!newEmail.trim() || (isSaving$ | async) === true" />
-          <span>Send email notification to customer on save</span>
-        </label>
-        <span class="checkbox-label" *ngIf="latestEnquiry?.pendingTaskId" style="font-size:0.82rem;color:#555;">
-          ✉ Reply email will be sent automatically on save
+        <!-- Who the email goes to — always visible so nobody sends blind -->
+        <span class="send-to-hint" *ngIf="canEmail(newEmail)">
+          ✉ Email will go to <strong>{{ newEmail.trim() }}</strong>
+        </span>
+        <span class="send-to-hint send-to-hint--warn" *ngIf="!canEmail(newEmail)">
+          ⚠ No valid customer email address — enter one above to send an email
         </span>
 
         <div class="form-footer-actions">
@@ -323,12 +323,21 @@
             <span *ngIf="(isGeneratingSiteVisitPdf$ | async) === false">Over 50 Km</span>
             <span *ngIf="(isGeneratingSiteVisitPdf$ | async) === true"><span class="spinner-inline"></span></span>
           </button>
-          <button class="btn-primary" (click)="addEnquiry()" [disabled]="!newComments.trim() || (isSaving$ | async) === true">
-            <svg *ngIf="(isSaving$ | async) === false" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2">
-              <line x1="8" y1="1" x2="8" y2="15"/><line x1="1" y1="8" x2="15" y2="8"/>
+          <!-- Save without emailing (hidden for imported leads: those always reply on save) -->
+          <button class="btn-secondary" *ngIf="!latestEnquiry?.pendingTaskId"
+            (click)="addEnquiry(false)" [disabled]="!newComments.trim() || (isSaving$ | async) === true"
+            title="Save the enquiry without emailing the customer">
+            Save Only
+          </button>
+          <!-- Save AND email the customer -->
+          <button class="btn-send-email" (click)="addEnquiry(true)"
+            [disabled]="!newComments.trim() || !canEmail(newEmail) || (isSaving$ | async) === true"
+            [title]="canEmail(newEmail) ? 'Save the enquiry and email it to ' + newEmail.trim() : 'Enter a valid customer email address first'">
+            <svg *ngIf="(isSaving$ | async) === false" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" width="15" height="15">
+              <rect x="1.5" y="3" width="13" height="10" rx="1.5"/><polyline points="1.5,4 8,9 14.5,4"/>
             </svg>
-            <span *ngIf="(isSaving$ | async) === false">Add Enquiry</span>
-            <span *ngIf="(isSaving$ | async) === true"><span class="spinner-inline"></span> Saving…</span>
+            <span *ngIf="(isSaving$ | async) === false">Send Email</span>
+            <span *ngIf="(isSaving$ | async) === true"><span class="spinner-inline"></span> Sending…</span>
           </button>
         </div>
       </div>
@@ -761,16 +770,24 @@
         </div>
       </div>
       <div class="send-update-row">
-        <label class="checkbox-label">
-          <input type="checkbox" [(ngModel)]="sendEmailOnUpdate" [disabled]="!editEmail.trim() || (isSaving$ | async) === true" />
-          <span>Send email notification to customer on update</span>
-        </label>
+        <span class="send-to-hint" *ngIf="canEmail(editEmail)">
+          ✉ "Save &amp; Send Email" will email <strong>{{ editEmail.trim() }}</strong>
+        </span>
+        <span class="send-to-hint send-to-hint--warn" *ngIf="!canEmail(editEmail)">
+          ⚠ No valid customer email address — you can save, but not send
+        </span>
       </div>
     </div>
     <div class="modal-footer">
       <button class="btn-modal btn-modal-secondary" (click)="closeEditModal()" [disabled]="(isSaving$ | async) === true">Cancel</button>
-      <button class="btn-modal btn-modal-primary" (click)="saveEdit()" [disabled]="!editComments.trim() || (isSaving$ | async) === true">
-        <span *ngIf="(isSaving$ | async) === false">Save Changes</span>
+      <button class="btn-modal btn-modal-secondary" (click)="saveEdit(false)" [disabled]="!editComments.trim() || (isSaving$ | async) === true"
+        title="Save the changes without emailing the customer">
+        Save Only
+      </button>
+      <button class="btn-modal btn-send-email" (click)="saveEdit(true)"
+        [disabled]="!editComments.trim() || !canEmail(editEmail) || (isSaving$ | async) === true"
+        [title]="canEmail(editEmail) ? 'Save the changes and email them to ' + editEmail.trim() : 'Enter a valid customer email address first'">
+        <span *ngIf="(isSaving$ | async) === false">Save &amp; Send Email</span>
         <span *ngIf="(isSaving$ | async) === true"><span class="spinner-inline"></span> Saving…</span>
       </button>
     </div>

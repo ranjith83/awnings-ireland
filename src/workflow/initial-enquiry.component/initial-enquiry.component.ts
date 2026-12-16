@@ -759,9 +759,17 @@ Showroom: Unit 2, 52 Bracken Road, Sandyford, Dublin 18, D18 XF83`;
 
   // ── Add enquiry ────────────────────────────────────────────────────────────
 
-  async addEnquiry(): Promise<void> {
+  /** True when the address looks like a real email — the Send buttons stay disabled otherwise. */
+  canEmail(address: string | null | undefined): boolean {
+    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test((address ?? '').trim());
+  }
+
+  /** sendEmail: true = "Send Email" button (save + email), false = "Save Only". */
+  async addEnquiry(sendEmail = false): Promise<void> {
     if (!this.workflowId) { this.showError('No workflow selected.'); return; }
     if (!this.newComments.trim()) { this.showError('Please enter enquiry comments.'); return; }
+    if (sendEmail && !this.canEmail(this.newEmail)) { this.showError('Please enter a valid customer email address.'); return; }
+    this.sendEmailOnAdd = sendEmail;
 
     // Capture pending task BEFORE the async save so it stays stable
     const pendingTaskId = this.latestEnquiry?.pendingTaskId ?? null;
@@ -838,7 +846,9 @@ Showroom: Unit 2, 52 Bracken Road, Sandyford, Dublin 18, D18 XF83`;
           this.includeSiteVisitInEmail = false;
           this.siteVisitPdfBase64 = null;
           this.cdr.markForCheck();
-          this.showSuccess('Enquiry added successfully!');
+          this.showSuccess(shouldSend || pendingTaskId
+            ? 'Enquiry saved — sending email…'
+            : 'Enquiry saved (no email sent).');
           this.workflowStateService.notifyStepCompleted('initial-enquiry');
 
           if (pendingTaskId) {
@@ -860,7 +870,8 @@ Showroom: Unit 2, 52 Bracken Road, Sandyford, Dublin 18, D18 XF83`;
             });
           } else if (shouldSend && emailToSend) {
             this.dispatchDirectEmail(emailToSend, subjectToSend,
-              this.buildEmailBody(commentsToSend, signatureToSend), attachsToSend, undefined, brochureProductIds);
+              this.buildEmailBody(commentsToSend, signatureToSend), attachsToSend,
+              () => this.showSuccess(`Email sent to ${emailToSend}`), brochureProductIds);
           }
         },
         error: () => this.showError('Failed to add enquiry.')
@@ -917,9 +928,12 @@ Showroom: Unit 2, 52 Bracken Road, Sandyford, Dublin 18, D18 XF83`;
     this.editPendingAttachments = [];
   }
 
-  saveEdit() {
+  /** sendEmail: true = "Save & Send Email", false = "Save Only". */
+  saveEdit(sendEmail = false) {
     if (!this.editingEnquiry) return;
     if (!this.editComments.trim()) { this.showError('Comments are required.'); return; }
+    if (sendEmail && !this.canEmail(this.editEmail)) { this.showError('Please enter a valid customer email address.'); return; }
+    this.sendEmailOnUpdate = sendEmail;
 
     let existingAtts: PendingAttachment[] = [];
     try { if (this.editingEnquiry.images) existingAtts = JSON.parse(this.editingEnquiry.images); } catch {}
@@ -941,11 +955,15 @@ Showroom: Unit 2, 52 Bracken Road, Sandyford, Dublin 18, D18 XF83`;
           if (idx !== -1) this.enquiries[idx] = updated;
           this.enquiries = [...this.enquiries];
           this.cdr.markForCheck();
-          if (this.sendEmailOnUpdate && this.editEmail.trim())
-            this.dispatchDirectEmail(this.editEmail.trim(), `Enquiry Update – ${this.customerName}`,
+          if (this.sendEmailOnUpdate && this.editEmail.trim()) {
+            const to = this.editEmail.trim();
+            this.showSuccess('Enquiry updated — sending email…');
+            this.dispatchDirectEmail(to, `Enquiry Update – ${this.customerName}`,
               this.buildEmailBody(this.editComments.trim(), this.editSignature.trim()),
-              this.editPendingAttachments);
-          this.showSuccess('Enquiry updated successfully!'); this.closeEditModal();
+              this.editPendingAttachments, () => this.showSuccess(`Email sent to ${to}`));
+          }
+          if (!this.sendEmailOnUpdate) this.showSuccess('Enquiry updated (no email sent).');
+          this.closeEditModal();
         },
         error: () => this.showError('Failed to update enquiry.')
       });

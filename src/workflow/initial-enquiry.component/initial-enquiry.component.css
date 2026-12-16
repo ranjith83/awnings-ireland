@@ -203,6 +203,18 @@
 }
 
 /* ── Send-update row (edit modal) ────────────────────────────────── */
+/* ── Send Email button + recipient hint ─────────────────────────────── */
+.btn-send-email {
+  display:inline-flex; align-items:center; justify-content:center; gap:7px;
+  padding:9px 22px; background:#16a34a; color:white; border:1px solid #16a34a;
+  border-radius:6px; font-size:14px; font-weight:600; cursor:pointer; white-space:nowrap;
+  transition:background .15s, transform .1s;
+}
+.btn-send-email:hover:not(:disabled) { background:#15803d; transform:translateY(-1px); }
+.btn-send-email:disabled { opacity:.45; cursor:not-allowed; transform:none; }
+.send-to-hint { font-size:13px; color:#374151; }
+.send-to-hint--warn { color:#b45309; }
+
 .send-update-row {
   margin-top:14px;
   padding-top:14px;
