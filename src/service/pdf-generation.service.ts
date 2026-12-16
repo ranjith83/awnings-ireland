@@ -277,7 +277,8 @@ export class PdfGenerationService {
 
     // ===== TOTALS SECTION =====
     yPosition = finalY + 10;
-    const totalsX = pageWidth - 75;
+    // 80mm for label + amount: "TOTAL SALES TAX 13.5%" next to a 4-digit amount needs ~65mm.
+    const totalsX = pageWidth - 100;
 
     doc.setFontSize(10);
     doc.setFont('helvetica', 'normal');
@@ -506,7 +507,8 @@ export class PdfGenerationService {
 
     // Totals section
     const finalY = (doc as any).lastAutoTable.finalY + 10;
-    const totalsX = 130;
+    // 80mm for label + amount, so "Total Sales TAX 13.5%:" never runs into the figure.
+    const totalsX = 105;
     let totalsY = finalY;
 
     doc.setFont('helvetica', 'normal');
