@@ -91,6 +91,13 @@ export interface MotorConfig {
   productId: number;
   description: string;
   price: number;
+  /** Arm type (follows from width / projection) this motor row applies to; null = all. */
+  armTypeId?: number | null;
+  armTypeDescription?: string | null;
+  /** Pre-selected in the quote screens for its arm type. */
+  isDefault?: boolean;
+  /** Added at €0: included in the awning price. */
+  isPriceIgnored?: boolean;
   dateCreated?: string;
   createdBy?: string;
 }
@@ -207,6 +214,10 @@ export class ConfigurationService {
 
   updateBracketFlags(id: number, dto: { isDefault: boolean; isPriceIgnored: boolean }): Observable<BracketConfig> {
     return this.http.put<BracketConfig>(`${this.base}/api/configuration/brackets/${id}/flags`, dto);
+  }
+
+  updateMotorFlags(id: number, dto: { isDefault: boolean; isPriceIgnored: boolean }): Observable<MotorConfig> {
+    return this.http.put<MotorConfig>(`${this.base}/api/configuration/motors/${id}/flags`, dto);
   }
 
   // ── Suppliers ─────────────────────────────────────────────────────────────

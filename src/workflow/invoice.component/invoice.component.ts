@@ -53,6 +53,7 @@ import {
   VAT_RATE_OPTIONS, autoVatRate, savedVatRateOverride
 } from '../quote.constants';
 import { QuoteTotals, calculateQuoteTotals, calculateSavedTotals, isDeliveryFeeLine } from '../quote-totals';
+import { chargedPrice, nextBracketSelection, nextMotorSelection } from '../addon-defaults';
 @Component({
   selector: 'app-invoice',
   standalone: true,
@@ -754,6 +755,10 @@ export class InvoiceComponent implements OnInit, OnDestroy {
     this.checkAndGenerateFirstLineItem();
   }
 
+  /** Bracket / motor the screen pre-selected itself, so a new width can swap it for that width's default. */
+  private autoBrackets: string[] = [];
+  private autoMotor = '';
+
   private reloadArmTypeDependents() {
     if (!this.selectedModelId) return;
     const productId = this.selectedModelId;
@@ -763,72 +768,44 @@ export class InvoiceComponent implements OnInit, OnDestroy {
       this.workflowService.getArmTypeForProjection(productId, this.selectedWidthCm, this.selectedAwning)
         .pipe(
           takeUntil(this.destroy$),
-          tap(armTypeId => {
-            this.workflowService.getBracketsForProduct(productId, armTypeId)
-              .pipe(
-                takeUntil(this.destroy$),
-                tap(brackets => { this.bracketsSubject$.next(brackets); this.onBracketChange(); }),
-                catchError(() => of([]))
-              ).subscribe();
-
-            this.workflowService.getMotorsForProduct(productId, armTypeId)
-              .pipe(
-                takeUntil(this.destroy$),
-                tap(motors => {
-                  this.motorsSubject$.next(motors);
-                  if (this.selectedMotor && !motors.some(m => m.motorId.toString() === this.selectedMotor)) {
-                    this.selectedMotor = '';
-                    this.onMotorChange();
-                  }
-                }),
-                catchError(() => of([]))
-              ).subscribe();
-          }),
+          tap(armTypeId => this.loadBracketsAndMotors(productId, armTypeId)),
           catchError(() => of(null))
         ).subscribe();
     } else {
       // No dimensions yet — default to armTypeId 1
-      this.workflowService.getBracketsForProduct(productId, 1)
-        .pipe(
-          takeUntil(this.destroy$),
-          tap(brackets => {
-            this.bracketsSubject$.next(brackets);
-            if (this.selectedBrackets.length === 0) {
-              const defaultBracket = brackets.find(b =>
-                b.bracketName.toLowerCase().includes('surcharge for face fixture') &&
-                !b.bracketName.toLowerCase().includes('spreader')
-              );
-              if (defaultBracket) {
-                this.selectedBrackets = [defaultBracket.bracketName];
-                this.onBracketChange();
-              }
-            } else {
-              this.onBracketChange();
-            }
-          }),
-          catchError(() => of([]))
-        ).subscribe();
-
-      this.workflowService.getMotorsForProduct(productId, 1)
-        .pipe(
-          takeUntil(this.destroy$),
-          tap(motors => {
-            this.motorsSubject$.next(motors);
-            if (!this.selectedMotor) {
-              const defaultMotor = motors.find(m =>
-                m.description.toLowerCase().includes('radio') &&
-                m.description.toLowerCase().includes('rts') &&
-                m.description.toLowerCase().includes('1 ch')
-              );
-              if (defaultMotor) {
-                this.selectedMotor = defaultMotor.motorId.toString();
-                this.onMotorChange();
-              }
-            }
-          }),
-          catchError(() => of([]))
-        ).subscribe();
+      this.loadBracketsAndMotors(productId, 1);
     }
+  }
+
+  /** Brackets and motors for the arm type, pre-selecting its Default (ticked in Configuration). */
+  private loadBracketsAndMotors(productId: number, armTypeId: number | null) {
+    this.workflowService.getBracketsForProduct(productId, armTypeId ?? 1)
+      .pipe(
+        takeUntil(this.destroy$),
+        tap(brackets => {
+          this.bracketsSubject$.next(brackets);
+          const next = nextBracketSelection(brackets, armTypeId, this.selectedBrackets, this.autoBrackets);
+          this.selectedBrackets = next.selected;
+          this.autoBrackets = next.auto;
+          this.onBracketChange();
+          this.cdr.markForCheck();
+        }),
+        catchError(() => of([]))
+      ).subscribe();
+
+    this.workflowService.getMotorsForProduct(productId, armTypeId ?? 1)
+      .pipe(
+        takeUntil(this.destroy$),
+        tap(motors => {
+          this.motorsSubject$.next(motors);
+          const next = nextMotorSelection(motors, armTypeId, this.selectedMotor, this.autoMotor);
+          this.selectedMotor = next.selected;
+          this.autoMotor = next.auto;
+          this.onMotorChange();
+          this.cdr.markForCheck();
+        }),
+        catchError(() => of([]))
+      ).subscribe();
   }
 
   private checkAndGenerateFirstLineItem() {
@@ -901,15 +878,16 @@ export class InvoiceComponent implements OnInit, OnDestroy {
 
     if (selected.length === 1) {
       const b = selected[0];
+      const price = chargedPrice(b);   // €0 when ticked "Included in price"
       this.addOrUpdateAddonLineItem('bracket', {
-        description: this.stripSurchargePrefix(b.bracketName), quantity: 1, unitPrice: b.price,
+        description: this.stripSurchargePrefix(b.bracketName), quantity: 1, unitPrice: price,
         taxRate: this.vatRate, discountPercentage: 0, unit: 'pcs',
-        totalPrice: this.calculateItemTotal(1, b.price, this.vatRate, 0),
+        totalPrice: this.calculateItemTotal(1, price, this.vatRate, 0),
         id: this.getAddonItemId('bracket')
       });
     } else {
       const combinedDesc = selected.map(b => this.stripSurchargePrefix(b.bracketName)).join(' + ');
-      const combinedPrice = selected.reduce((sum, b) => sum + b.price, 0);
+      const combinedPrice = selected.reduce((sum, b) => sum + chargedPrice(b), 0);
       this.addOrUpdateAddonLineItem('bracket', {
         description: combinedDesc, quantity: 1, unitPrice: combinedPrice,
         taxRate: this.vatRate, discountPercentage: 0, unit: 'pcs',
@@ -1184,12 +1162,13 @@ export class InvoiceComponent implements OnInit, OnDestroy {
     const motors = this.motorsSubject$.value;
     const motor = motors.find(m => m.motorId.toString() === this.selectedMotor);
     if (motor) {
-      const totalPrice = this.calculateItemTotal(1, motor.price, this.vatRate, 0);
+      const motorPrice = chargedPrice(motor);   // €0 when ticked "Included in price"
+      const totalPrice = this.calculateItemTotal(1, motorPrice, this.vatRate, 0);
       
       const lineItem: InvoiceItemDisplay = {
         description: motor.description,
         quantity: 1,
-        unitPrice: motor.price,
+        unitPrice: motorPrice,
         taxRate: this.vatRate,
         discountPercentage: 0,
         unit: 'pcs',

@@ -133,6 +133,12 @@ export interface MotorDto {
   productId: number;
   description: string;
   price: number;
+  /** Arm type (follows from width / projection) this motor applies to; null = all. */
+  armTypeId?: number | null;
+  /** Pre-selected in the quote screens (ticked in Configuration). */
+  isDefault?: boolean;
+  /** Added at €0: the motor is included in the awning price. */
+  isPriceIgnored?: boolean;
 }
 
 export interface HeaterDto {

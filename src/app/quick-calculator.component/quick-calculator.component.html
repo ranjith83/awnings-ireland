@@ -361,28 +361,24 @@
             </div>
           </div>
 
-          <!-- Corrosion Protection -->
-          <div class="form-group">
-            <label class="form-label" style="visibility:hidden;">Corrosion</label>
-            <div class="shadeplus-inline-row">
-              <label class="checkbox-label">
+          <!-- Corrosion Protection + Wall Sealing: one block, one line, same alignment -->
+          <div class="form-group corrosion-wall-group">
+            <label class="form-label" style="visibility:hidden;">Options</label>
+            <div class="corrosion-wall-row">
+              <label class="checkbox-label" title="Charged at 2.5x the non-standard RAL price">
                 <input type="checkbox" class="checkbox-input"
                        [(ngModel)]="includeCorrosionProtection" (change)="onCorrosionProtectionChange()">
-                <span>Corrosion Protection (2.5x non-standard RAL)</span>
+                <span>Corrosion Protection</span>
               </label>
-              <input *ngIf="includeCorrosionProtection" type="text" class="form-input extras-price"
-                     [value]="corrosionProtectionPrice | number:'1.2-2'" placeholder="€" readonly>
+              <input *ngIf="includeCorrosionProtection" type="text" class="form-input corrosion-price"
+                     [value]="corrosionProtectionPrice | number:'1.2-2'" placeholder="€" readonly
+                     title="2.5x the non-standard RAL price">
+              <label class="checkbox-label wall-sealing-label" *ngIf="hasWallSealing">
+                <input type="checkbox" class="checkbox-input"
+                       [(ngModel)]="includeWallSealing" (change)="onWallSealingChange()">
+                <span>Wall Sealing Profile</span>
+              </label>
             </div>
-          </div>
-
-          <!-- Wall Sealing -->
-          <div class="form-group addon-check-group" *ngIf="hasWallSealing">
-            <label class="form-label" style="visibility:hidden;">Wall Sealing</label>
-            <label class="checkbox-label">
-              <input type="checkbox" class="checkbox-input"
-                     [(ngModel)]="includeWallSealing" (change)="onWallSealingChange()">
-              <span>Wall Sealing Profile</span>
-            </label>
           </div>
 
           <!-- Extras free-text -->

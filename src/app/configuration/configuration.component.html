@@ -453,19 +453,26 @@
         </div>
         <div class="table-wrap" *ngIf="(isLoading$ | async) === false; else loadingTpl">
           <table class="config-table">
-            <thead><tr><th>ID</th><th>Product</th><th>Description</th><th>Price</th><th class="actions-th">Actions</th></tr></thead>
+            <thead><tr><th>ID</th><th>Product</th><th>Description</th><th>Arm Type</th><th>Price</th><th class="center-cell">Defaulted</th><th class="center-cell">Price Included</th><th class="actions-th">Actions</th></tr></thead>
             <tbody>
               <tr *ngFor="let m of filteredMotors$ | async; trackBy: trackByMotorId">
                 <td class="id-cell">{{ m.motorId }}</td>
                 <td><span class="badge-category">{{ getProductLabel(m.productId) }}</span></td>
                 <td>{{ m.description }}</td>
+                <td>{{ m.armTypeDescription || 'All' }}</td>
                 <td class="price-cell">€{{ m.price | number:'1.2-2' }}</td>
+                <td class="center-cell">
+                  <input type="checkbox" [checked]="m.isDefault" (change)="toggleMotorFlag(m, 'isDefault')" class="config-checkbox" title="Pre-select this motor by default in quote screens (for its arm type)" />
+                </td>
+                <td class="center-cell">
+                  <input type="checkbox" [checked]="m.isPriceIgnored" (change)="toggleMotorFlag(m, 'isPriceIgnored')" class="config-checkbox" title="Add line item at €0 (price included)" />
+                </td>
                 <td class="actions-cell">
                   <button class="btn-row btn-edit" (click)="openEditMotor(m)"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M11.5 2.5a1.414 1.414 0 012 2L5 13H2v-3L11.5 2.5z"/></svg>Edit</button>
                   <button class="btn-row btn-delete" (click)="confirmDeleteMotor(m)"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="2,4 14,4"/><path d="M6 4V2h4v2"/><rect x="3" y="4" width="10" height="10" rx="1"/></svg>Delete</button>
                 </td>
               </tr>
-              <tr *ngIf="(filteredMotors$ | async)?.length === 0"><td colspan="5" class="empty-cell">No motors found.</td></tr>
+              <tr *ngIf="(filteredMotors$ | async)?.length === 0"><td colspan="8" class="empty-cell">No motors found.</td></tr>
             </tbody>
           </table>
         </div>

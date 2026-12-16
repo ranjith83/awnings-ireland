@@ -281,7 +281,17 @@
 }
 .extras-addons-row .form-group { flex: 1; min-width: 170px; }
 .extras-addons-row .ral-block  { flex: 0 0 auto; min-width: 430px; }
-.extras-group { flex: 1 1 100px !important; }
+/* Extras = description (160px) + gap + price (110px): never let it shrink below that,
+   or the price box runs off the right edge; the row wraps instead. */
+.extras-addons-row .extras-group { flex: 1 1 280px !important; min-width: 280px; }
+/* Corrosion + Wall Sealing share one block so they stay on one line and line up.
+   The row is as tall as an input (40px) and centres both checkboxes, so they sit
+   level with each other and with the price box whether or not it is shown. */
+.extras-addons-row .corrosion-wall-group { flex: 0 0 auto; min-width: 0; }
+.corrosion-wall-row { display: flex; align-items: center; gap: 10px; flex-wrap: nowrap; min-height: 40px; }
+.corrosion-wall-row .checkbox-label { white-space: nowrap; padding: 0; margin: 0; }
+.corrosion-wall-row .wall-sealing-label { margin-left: 8px; }
+.corrosion-wall-row .corrosion-price { width: 100px; text-align: right; }
 .addon-check-group    { flex: 0 0 auto; display: flex; flex-direction: column; max-width: 200px; }
 /* Checkbox add-ons size to their label and sit on the row's baseline, as on Create Quote
    (the .extras-addons-row .form-group rule would otherwise squeeze them). */
@@ -299,9 +309,13 @@
 .extras-price { max-width: 110px; }
 
 /* ── ShadePlus inline ────────────────────────────────────────────────────── */
-.shadeplus-block     { min-width: 200px; }
-.shadeplus-inline-row{ display: flex; align-items: center; gap: 10px; flex-wrap: nowrap; }
-.shadeplus-select    { flex: 1; min-width: 130px; }
+/* Checkbox label + dropdown side by side need ~250px. Scoped to the row so it beats the
+   ".extras-addons-row .form-group" min-width (170px), which let the dropdown spill over
+   the Valance Style checkbox next to it. */
+.extras-addons-row .shadeplus-block { flex: 1 1 250px; min-width: 250px; }
+.shadeplus-inline-row{ display: flex; align-items: center; gap: 10px; flex-wrap: nowrap; min-width: 0; }
+.shadeplus-inline-row .checkbox-label { flex: 0 0 auto; white-space: nowrap; }
+.shadeplus-select    { flex: 1 1 auto; min-width: 0; width: 100%; text-overflow: ellipsis; }
 
 /* ── Responsive ──────────────────────────────────────────────────────── */
 @media (max-width: 768px) {

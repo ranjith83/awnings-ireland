@@ -18,6 +18,7 @@ import {
   WorkflowDto
 } from '../../service/workflow.service';
 import { PdfGenerationService, QuotePdfData } from '../../service/pdf-generation.service';
+import { chargedPrice, nextBracketSelection, nextMotorSelection } from '../../workflow/addon-defaults';
 import { OptionLookupService, OptionLookupDto } from '../../service/option-lookup.service';
 import { NotificationService } from '../../service/notification.service';
 import { CreateQuoteDto, CreateQuoteService, ProductItemType } from '../../service/create-quote.service';
@@ -751,6 +752,10 @@ export class QuickCalculatorComponent implements OnInit, OnDestroy {
       .pipe(takeUntil(this.destroy$), tap(v => this.controlsSubject$.next(v)), catchError(() => of([]))).subscribe();
   }
 
+  /** Bracket / motor the screen pre-selected itself, so a new width can swap it for that width's default. */
+  private autoBrackets: string[] = [];
+  private autoMotor = '';
+
   private reloadArmTypeDependents() {
     if (!this.selectedProductId) return;
     const productId = this.selectedProductId;
@@ -760,60 +765,33 @@ export class QuickCalculatorComponent implements OnInit, OnDestroy {
         .pipe(takeUntil(this.destroy$), catchError(() => of(null)))
         .subscribe(armTypeId => {
           if (armTypeId == null) return;
-          this.workflowService.getBracketsForProduct(productId, armTypeId)
-            .pipe(takeUntil(this.destroy$), catchError(() => of([])))
-            .subscribe(brackets => {
-              this.bracketsSubject$.next(brackets);
-              if (this.selectedBrackets.length === 0) {
-                const defaultBracket = brackets.find(b => b.isDefault);
-                if (defaultBracket) {
-                  this.selectedBrackets = [defaultBracket.bracketName];
-                }
-              }
-              this.onBracketChange();
-            });
-          this.workflowService.getMotorsForProduct(productId, armTypeId)
-            .pipe(takeUntil(this.destroy$), catchError(() => of([])))
-            .subscribe(motors => {
-              this.motorsSubject$.next(motors);
-              if (this.selectedMotor && !motors.some(m => m.motorId.toString() === this.selectedMotor)) {
-                this.selectedMotor = '';
-                this.onMotorChange();
-              }
-            });
+          this.loadBracketsAndMotors(productId, armTypeId);
         });
     } else {
-      this.workflowService.getBracketsForProduct(productId, 1)
-        .pipe(takeUntil(this.destroy$), catchError(() => of([])))
-        .subscribe(brackets => {
-          this.bracketsSubject$.next(brackets);
-          if (this.selectedBrackets.length === 0) {
-            const defaultBracket = brackets.find(b => b.isDefault);
-            if (defaultBracket) {
-              this.selectedBrackets = [defaultBracket.bracketName];
-              this.onBracketChange();
-            }
-          } else {
-            this.onBracketChange();
-          }
-        });
-
-      this.workflowService.getMotorsForProduct(productId, 1)
-        .pipe(takeUntil(this.destroy$), catchError(() => of([])))
-        .subscribe(motors => {
-          this.motorsSubject$.next(motors);
-          if (!this.selectedMotor) {
-            const defaultMotor = motors.find(m => {
-              const d = m.description.toLowerCase();
-              return d.includes('radio-contr') && d.includes('1 ch') && !d.includes('manual override');
-            });
-            if (defaultMotor) {
-              this.selectedMotor = defaultMotor.motorId.toString();
-              this.onMotorChange();
-            }
-          }
-        });
+      this.loadBracketsAndMotors(productId, 1);
     }
+  }
+
+  /** Brackets and motors for the arm type, pre-selecting its Default (ticked in Configuration). */
+  private loadBracketsAndMotors(productId: number, armTypeId: number) {
+    this.workflowService.getBracketsForProduct(productId, armTypeId)
+      .pipe(takeUntil(this.destroy$), catchError(() => of([])))
+      .subscribe(brackets => {
+        this.bracketsSubject$.next(brackets);
+        const next = nextBracketSelection(brackets, armTypeId, this.selectedBrackets, this.autoBrackets);
+        this.selectedBrackets = next.selected;
+        this.autoBrackets = next.auto;
+        this.onBracketChange();
+      });
+    this.workflowService.getMotorsForProduct(productId, armTypeId)
+      .pipe(takeUntil(this.destroy$), catchError(() => of([])))
+      .subscribe(motors => {
+        this.motorsSubject$.next(motors);
+        const next = nextMotorSelection(motors, armTypeId, this.selectedMotor, this.autoMotor);
+        this.selectedMotor = next.selected;
+        this.autoMotor = next.auto;
+        this.onMotorChange();
+      });
   }
 
   // ── Dimension handlers ────────────────────────────────────────────────────
@@ -986,7 +964,7 @@ export class QuickCalculatorComponent implements OnInit, OnDestroy {
   onMotorChange() {
     if (!this.selectedMotor) { this.removeAddonItem('motor'); return; }
     const m = this.motorsSubject$.value.find(x => x.motorId.toString() === this.selectedMotor);
-    if (m) this.addOrUpdateAddonItem('motor', this.makeItem(m.description, 1, m.price, this.getAddonItemId('motor')));
+    if (m) this.addOrUpdateAddonItem('motor', this.makeItem(m.description, 1, chargedPrice(m), this.getAddonItemId('motor')));
   }
 
   onHeaterChange() {

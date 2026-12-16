@@ -29,6 +29,7 @@ import {
   QUOTE_DELIVERY_FEE, QUOTE_NON_EXTRAS_PATTERN, formatCmAsMetres,
 } from './quote.constants';
 import { QuoteTotals, calculateQuoteTotals, calculateSavedTotals, isDeliveryFeeLine } from './quote-totals';
+import { chargedPrice, nextBracketSelection, nextMotorSelection } from './addon-defaults';
 import { QuoteModelSummary, quoteModelSummary, utcDate } from './quote-summary';
 
 export interface QuoteItemDisplay {
@@ -481,6 +482,10 @@ export abstract class QuoteFormBase implements OnDestroy {
     this.workflowService.getProjectionWidthsForProduct(id).pipe(takeUntil(this.destroy$), map(p => p.sort((a, b) => a - b)), tap(v => this.projectionsSubject$.next(v)), catchError(() => of([]))).subscribe();
   }
 
+  /** Bracket / motor the screen pre-selected itself, so a new width can swap it for that width's default. */
+  private autoBrackets: string[] = [];
+  private autoMotor = '';
+
   protected reloadArmTypeDependents() {
     if (!this.selectedModelId) return;
     const productId = this.selectedModelId;
@@ -489,86 +494,45 @@ export abstract class QuoteFormBase implements OnDestroy {
       this.workflowService.getArmTypeForProjection(productId, this.selectedWidthCm, this.selectedAwning)
         .pipe(
           takeUntil(this.destroy$),
-          tap(armTypeId => {
-            this.workflowService.getBracketsForProduct(productId, armTypeId)
-              .pipe(
-                takeUntil(this.destroy$),
-                tap(brackets => {
-                  this.bracketsSubject$.next(brackets);
-                  if (this.quoteFormRestoreItems) {
-                    this.restoreQuoteAddonSelections();
-                  } else if (this.selectedBrackets.length === 0) {
-                    const defaultBracket = brackets.find(b => b.isDefault);
-                    if (defaultBracket) {
-                      this.selectedBrackets = [defaultBracket.bracketName];
-                    }
-                    this.onBracketChange();
-                  } else {
-                    this.onBracketChange();
-                  }
-                }),
-                catchError(() => of([]))
-              ).subscribe();
-
-            this.workflowService.getMotorsForProduct(productId, armTypeId)
-              .pipe(
-                takeUntil(this.destroy$),
-                tap(motors => {
-                  this.motorsSubject$.next(motors);
-                  if (this.quoteFormRestoreItems) {
-                    this.restoreQuoteAddonSelections();
-                  } else if (this.selectedMotor && !motors.some(m => m.motorId.toString() === this.selectedMotor)) {
-                    this.selectedMotor = '';
-                    this.onMotorChange();
-                  }
-                }),
-                catchError(() => of([]))
-              ).subscribe();
-          }),
+          tap(armTypeId => this.loadBracketsAndMotors(productId, armTypeId)),
           catchError(() => of(null))
         ).subscribe();
     } else {
-      this.workflowService.getBracketsForProduct(productId, 1)
-        .pipe(
-          takeUntil(this.destroy$),
-          tap(brackets => {
-            this.bracketsSubject$.next(brackets);
-            if (this.quoteFormRestoreItems) {
-              this.restoreQuoteAddonSelections();
-            } else if (this.selectedBrackets.length === 0) {
-              const defaultBracket = brackets.find(b => b.isDefault);
-              if (defaultBracket) {
-                this.selectedBrackets = [defaultBracket.bracketName];
-                this.onBracketChange();
-              }
-            } else {
-              this.onBracketChange();
-            }
-          }),
-          catchError(() => of([]))
-        ).subscribe();
-
-      this.workflowService.getMotorsForProduct(productId, 1)
-        .pipe(
-          takeUntil(this.destroy$),
-          tap(motors => {
-            this.motorsSubject$.next(motors);
-            if (this.quoteFormRestoreItems) {
-              this.restoreQuoteAddonSelections();
-            } else if (!this.selectedMotor) {
-              const defaultMotor = motors.find(m => {
-                const d = m.description.toLowerCase();
-                return d.includes('radio-contr') && d.includes('1 ch') && !d.includes('manual override');
-              });
-              if (defaultMotor) {
-                this.selectedMotor = defaultMotor.motorId.toString();
-                this.onMotorChange();
-              }
-            }
-          }),
-          catchError(() => of([]))
-        ).subscribe();
+      this.loadBracketsAndMotors(productId, 1);
     }
+  }
+
+  /** Brackets and motors for the arm type, pre-selecting its Default (ticked in Configuration). */
+  private loadBracketsAndMotors(productId: number, armTypeId: number | null) {
+    this.workflowService.getBracketsForProduct(productId, armTypeId ?? 1)
+      .pipe(
+        takeUntil(this.destroy$),
+        tap(brackets => {
+          this.bracketsSubject$.next(brackets);
+          if (this.quoteFormRestoreItems) { this.restoreQuoteAddonSelections(); return; }
+          const next = nextBracketSelection(brackets, armTypeId, this.selectedBrackets, this.autoBrackets);
+          this.selectedBrackets = next.selected;
+          this.autoBrackets = next.auto;
+          this.onBracketChange();
+          this.cdr.markForCheck();
+        }),
+        catchError(() => of([]))
+      ).subscribe();
+
+    this.workflowService.getMotorsForProduct(productId, armTypeId ?? 1)
+      .pipe(
+        takeUntil(this.destroy$),
+        tap(motors => {
+          this.motorsSubject$.next(motors);
+          if (this.quoteFormRestoreItems) { this.restoreQuoteAddonSelections(); return; }
+          const next = nextMotorSelection(motors, armTypeId, this.selectedMotor, this.autoMotor);
+          this.selectedMotor = next.selected;
+          this.autoMotor = next.auto;
+          this.onMotorChange();
+          this.cdr.markForCheck();
+        }),
+        catchError(() => of([]))
+      ).subscribe();
   }
 
   // ── Width / awning handlers ────────────────────────────────────────────────
@@ -982,7 +946,10 @@ export abstract class QuoteFormBase implements OnDestroy {
   onMotorChange() {
     if (!this.selectedMotor) { this.removeAddonLineItem(ADDON_SLOT.MOTOR); return; }
     const motor = this.motorsSubject$.value.find(m => m.motorId.toString() === this.selectedMotor);
-    if (motor) this.addOrUpdateAddonLineItem(ADDON_SLOT.MOTOR, { description: motor.description, quantity: 1, unitPrice: motor.price, taxRate: this.vatRate, discountPercentage: 0, amount: this.calculateAmount(1, motor.price, this.vatRate, 0), id: this.getAddonItemId(ADDON_SLOT.MOTOR) });
+    if (motor) {
+      const price = chargedPrice(motor);   // €0 when the motor is ticked "Included in price"
+      this.addOrUpdateAddonLineItem(ADDON_SLOT.MOTOR, { description: motor.description, quantity: 1, unitPrice: price, taxRate: this.vatRate, discountPercentage: 0, amount: this.calculateAmount(1, price, this.vatRate, 0), id: this.getAddonItemId(ADDON_SLOT.MOTOR) });
+    }
   }
 
   onHeaterChange() {

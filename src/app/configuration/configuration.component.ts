@@ -1093,6 +1093,20 @@ export class ConfigurationComponent implements OnInit, OnDestroy {
     ).subscribe();
   }
 
+  toggleMotorFlag(row: MotorConfig, flag: 'isDefault' | 'isPriceIgnored'): void {
+    const updated = { isDefault: !!row.isDefault, isPriceIgnored: !!row.isPriceIgnored };
+    updated[flag] = !updated[flag];
+    this.configService.updateMotorFlags(row.motorId, updated).pipe(
+      takeUntil(this.destroy$),
+      tap(saved => {
+        const list = this.motorsSubject$.value.map(m => m.motorId === saved.motorId ? saved : m);
+        this.motorsSubject$.next(list);
+        this.showSuccess('Motor updated.');
+      }),
+      catchError(() => { this.errorMessageSubject.next('Failed to update motor.'); return of(null); })
+    ).subscribe();
+  }
+
   // ═════════════════════════════════════════════════════════════════════════════
   //  SHARED — DELETE CONFIRM
   // ═════════════════════════════════════════════════════════════════════════════
