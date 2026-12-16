@@ -514,13 +514,6 @@
             <span class="summary-label">Sub Total</span>
             <span class="summary-value">€{{ subtotal$ | async | number:'1.2-2' }}</span>
           </div>
-          <div class="summary-row">
-            <label class="checkbox-label summary-label" style="margin:0">
-              <input type="checkbox" class="checkbox-input" [(ngModel)]="includeDeliveryFee">
-              <span>Delivery Fee</span>
-            </label>
-            <span class="summary-value">€{{ deliveryFee$ | async | number:'1.2-2' }}</span>
-          </div>
           <div class="summary-row discount-row-summary" *ngIf="(quoteDiscount$ | async)! > 0">
             <span class="summary-label">
               Discount{{ discountType === 'Percentage' ? ' (' + discountValue + '%)' : '' }}

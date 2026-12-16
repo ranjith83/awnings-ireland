@@ -17,7 +17,7 @@ import { PdfGenerationService, QuotePdfData } from '../../service/pdf-generation
 import { EmailTaskService, SendDirectEmailPayload, EmailAttachmentPayload } from '../../service/email-task.service';
 import { NotificationService } from '../../service/notification.service';
 import { QuoteFormBase, QuoteItemDisplay } from '../quote-form-base';
-import { withoutDeliveryFeeLines } from '../quote-totals';
+import { allInLinesOfQuote } from '../customer-quote-lines';
 import { OptionLookupDto } from '../../service/option-lookup.service';
 
 @Component({
@@ -403,13 +403,13 @@ export class CreateQuoteComponent extends QuoteFormBase implements OnInit {
 
   private buildQuoteEmailBody(quote: QuoteDto): string {
     // Items and every total come from the saved quote, so the email matches the screen and PDF.
-    const items = withoutDeliveryFeeLines(quote.quoteItems || []);
-    const lines = items.map(i =>
-      `  - ${i.description} (Qty: ${i.quantity}) — €${(i.quantity * i.unitPrice).toFixed(2)}`
+    const totals = this.calcSavedTotals(quote);
+    // Same all-in layout as the PDF: standard parts share the awning's single price.
+    const lines = allInLinesOfQuote(quote).map(i =>
+      `  - ${i.description.replace(/\n/g, ', ')} (Qty: ${i.quantity}) — €${i.amount.toFixed(2)}`
     ).join('\n');
 
     const quoteRef = quote.quoteNumber.replace(/^(?:DRAFT-|FINAL-)?QUOTE-/i, '');
-    const totals = this.calcSavedTotals(quote);
     return [
       `Dear ${this.customerName},`,
       '',
@@ -454,7 +454,9 @@ export class CreateQuoteComponent extends QuoteFormBase implements OnInit {
         quantity:    i.quantity,
         unitPrice:   i.unitPrice,
         tax:         i.taxRate ?? this.vatRate,
-        amount:      i.amount
+        amount:      i.amount,
+        productItemId: i.productItemId,
+        addonId:     i.id
       })),
       subtotal:    totals.subtotal,
       deliveryFee: totals.deliveryFee,
@@ -462,7 +464,8 @@ export class CreateQuoteComponent extends QuoteFormBase implements OnInit {
       totalTax:    totals.totalTax,
       taxRate:     this.vatRate,
       total:       totals.total,
-      terms:     this.terms
+      terms:     this.terms,
+      allInPricing: true
     };
 
     if (typeof this.pdfService.generateQuotePdfAsBase64 === 'function') {

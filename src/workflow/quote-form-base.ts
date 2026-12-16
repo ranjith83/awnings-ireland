@@ -101,10 +101,15 @@ export abstract class QuoteFormBase implements OnDestroy {
   finalQuotes$!: Observable<QuoteDto[]>;
   subtotal$!: Observable<number>;
   deliveryFee$!: Observable<number>;
-  /** "Delivery fee" checkbox: ticked adds the standard fee under the totals. */
-  protected readonly includeDeliveryFeeSubject$ = new BehaviorSubject<boolean>(true);
-  get includeDeliveryFee(): boolean { return this.includeDeliveryFeeSubject$.value; }
-  set includeDeliveryFee(value: boolean) { this.includeDeliveryFeeSubject$.next(!!value); }
+  /**
+   * The separate delivery fee is switched off: the €950 delivery & installation fee is
+   * entered as the Installation Fee and is already inside the awning's line 1 price, so
+   * adding it again under the totals charged it twice. Always false, which also makes the
+   * API drop any "Delivery Fee" line from an older quote / invoice when it is saved again.
+   */
+  protected readonly includeDeliveryFeeSubject$ = new BehaviorSubject<boolean>(false);
+  get includeDeliveryFee(): boolean { return false; }
+  set includeDeliveryFee(_value: boolean) { /* no separate delivery fee */ }
   quoteDiscount$!: Observable<number>;
   totalTax$!: Observable<number>;
   totalAmount$!: Observable<number>;

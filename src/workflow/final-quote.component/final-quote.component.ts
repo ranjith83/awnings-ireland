@@ -20,6 +20,7 @@ import { QuoteFormBase, QuoteItemDisplay } from '../quote-form-base';
 import { OptionLookupDto } from '../../service/option-lookup.service';
 import { parseAwningDimensions } from '../quote.constants';
 import { withoutDeliveryFeeLines } from '../quote-totals';
+import { allInLinesOfQuote } from '../customer-quote-lines';
 
 @Component({
   selector: 'app-final-quote',
@@ -506,8 +507,8 @@ export class FinalQuoteComponent extends QuoteFormBase implements OnInit {
   }
 
   private buildQuoteEmailBody(quote: QuoteDto): string {
-    const items = withoutDeliveryFeeLines(quote.quoteItems || []);
-    const lines = items.map(i => `  - ${i.description} (Qty: ${i.quantity}) — €${(i.quantity * i.unitPrice).toFixed(2)}`).join('\n');
+    // Same all-in layout as the PDF: standard parts share the awning's single price.
+    const lines = allInLinesOfQuote(quote).map(i => `  - ${i.description.replace(/\n/g, ', ')} (Qty: ${i.quantity}) — €${i.amount.toFixed(2)}`).join('\n');
     const { subtotal: subTotal, deliveryFee, totalTax: tax, total } = this.calcSavedTotals(quote);
     return [
       `Dear ${this.customerName},`,
@@ -545,7 +546,9 @@ export class FinalQuoteComponent extends QuoteFormBase implements OnInit {
         quantity:    i.quantity,
         unitPrice:   i.unitPrice,
         tax:         i.taxRate ?? this.vatRate,
-        amount:      i.amount
+        amount:      i.amount,
+        productItemId: i.productItemId,
+        addonId:     i.id
       })),
       subtotal:    totals.subtotal,
       deliveryFee: totals.deliveryFee,
@@ -553,7 +556,8 @@ export class FinalQuoteComponent extends QuoteFormBase implements OnInit {
       totalTax:    totals.totalTax,
       taxRate:     this.vatRate,
       total:       totals.total,
-      terms:     this.terms
+      terms:     this.terms,
+      allInPricing: true
     };
 
     if (typeof this.pdfService.generateQuotePdfAsBase64 === 'function') {
@@ -584,7 +588,8 @@ export class FinalQuoteComponent extends QuoteFormBase implements OnInit {
         quantity:    i.quantity,
         unitPrice:   i.unitPrice,
         tax:         i.taxRate ?? this.vatRate,
-        amount:      i.quantity * i.unitPrice * (1 - (i.discountPercentage || 0) / 100)
+        amount:      i.quantity * i.unitPrice * (1 - (i.discountPercentage || 0) / 100),
+        productItemId: i.productItemId
       })),
       subtotal:    totals.subtotal,
       deliveryFee: totals.deliveryFee,
@@ -592,7 +597,8 @@ export class FinalQuoteComponent extends QuoteFormBase implements OnInit {
       totalTax:    totals.totalTax,
       taxRate:     this.vatRate,
       total:       totals.total,
-      terms:     this.terms
+      terms:     this.terms,
+      allInPricing: true
     };
 
     await this.pdfService.generateQuotePdf(pdfData);

@@ -34,6 +34,8 @@ import { Customer, CustomerService } from '../../service/customer-service';
 
 interface InvoiceItemDisplay {
   id?: number;
+  /** ProductItemType carried over from the quote line, for the all-in PDF layout. */
+  productItemId?: number;
   description: string;
   quantity: number;
   unitPrice: number;
@@ -76,10 +78,15 @@ export class InvoiceComponent implements OnInit, OnDestroy {
   // Computed observables for summary
   subtotal$!: Observable<number>;
   deliveryFee$!: Observable<number>;
-  /** "Delivery fee" checkbox: ticked adds the standard fee under the totals. */
-  private readonly includeDeliveryFeeSubject$ = new BehaviorSubject<boolean>(true);
-  get includeDeliveryFee(): boolean { return this.includeDeliveryFeeSubject$.value; }
-  set includeDeliveryFee(value: boolean) { this.includeDeliveryFeeSubject$.next(!!value); }
+  /**
+   * The separate delivery fee is switched off: the €950 delivery & installation fee is
+   * entered as the Installation Fee and is already inside the awning's line 1 price, so
+   * adding it again under the totals charged it twice. Always false, which also makes the
+   * API drop any "Delivery Fee" line from an older quote / invoice when it is saved again.
+   */
+  private readonly includeDeliveryFeeSubject$ = new BehaviorSubject<boolean>(false);
+  get includeDeliveryFee(): boolean { return false; }
+  set includeDeliveryFee(_value: boolean) { /* no separate delivery fee */ }
   totalTax$!: Observable<number>;
   totalAmount$!: Observable<number>;
   isFormValid$!: Observable<boolean>;
@@ -579,7 +586,8 @@ export class InvoiceComponent implements OnInit, OnDestroy {
       taxRate: item.taxRate,
       discountPercentage: item.discountPercentage || 0,
       unit: 'pcs',
-      totalPrice: this.calculateItemTotal(item.quantity, item.unitPrice, item.taxRate, item.discountPercentage || 0)
+      totalPrice: this.calculateItemTotal(item.quantity, item.unitPrice, item.taxRate, item.discountPercentage || 0),
+      productItemId: item.productItemId
     }));
 
     // Same VAT rate as the quote (the dropdown shows it when it isn't the automatic one).
@@ -1484,7 +1492,9 @@ export class InvoiceComponent implements OnInit, OnDestroy {
         quantity: item.quantity,
         unitPrice: item.unitPrice,
         tax: item.taxRate ?? this.vatRate,
-        amount: item.totalPrice
+        amount: item.totalPrice,
+        productItemId: item.productItemId,
+        addonId: item.id
       })),
       subtotal: subtotal,
       deliveryFee: deliveryFee,
@@ -1495,7 +1505,8 @@ export class InvoiceComponent implements OnInit, OnDestroy {
       notes: this.notes,
       status: invoice.status,
       amountPaid: invoice.amountPaid || 0,
-      amountDue: invoice.amountDue || total
+      amountDue: invoice.amountDue || total,
+      allInPricing: true
     };
 
     this.pdfService.generateInvoicePdf(pdfData);

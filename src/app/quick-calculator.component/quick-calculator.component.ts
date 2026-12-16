@@ -1,7 +1,7 @@
 import { Component, HostListener, OnDestroy, OnInit, Output, EventEmitter, Input } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { BehaviorSubject, Observable, Subject, combineLatest, forkJoin, takeUntil, tap, catchError, of, switchMap, throwError, finalize } from 'rxjs';
+import { BehaviorSubject, Observable, Subject, forkJoin, takeUntil, tap, catchError, of, switchMap, throwError, finalize } from 'rxjs';
 import { map } from 'rxjs/operators';
 
 import {
@@ -22,7 +22,7 @@ import { OptionLookupService, OptionLookupDto } from '../../service/option-looku
 import { NotificationService } from '../../service/notification.service';
 import { CreateQuoteDto, CreateQuoteService, ProductItemType } from '../../service/create-quote.service';
 import {
-  CORROSION_PROTECTION_MULTIPLIER, QUOTE_DELIVERY_FEE,
+  CORROSION_PROTECTION_MULTIPLIER,
   QUOTE_ELECTRICIAN_PRICE, QUOTE_OVER_50KM_PRICE, QUOTE_SUPPLY_ONLY_VAT_RATE, QUOTE_VAT_RATE, formatCmAsMetres,
   VAT_RATE_OPTIONS, autoVatRate, savedVatRateOverride
 } from '../../workflow/quote.constants';
@@ -101,10 +101,13 @@ export class QuickCalculatorComponent implements OnInit, OnDestroy {
 
   subtotal$!:      Observable<number>;
   deliveryFee$!:   Observable<number>;
-  /** "Delivery fee" checkbox: ticked adds the standard fee under the totals. */
-  private readonly includeDeliveryFeeSubject$ = new BehaviorSubject<boolean>(true);
-  get includeDeliveryFee(): boolean { return this.includeDeliveryFeeSubject$.value; }
-  set includeDeliveryFee(value: boolean) { this.includeDeliveryFeeSubject$.next(!!value); }
+  /**
+   * The separate delivery fee is switched off (same as Create / Final Quote): the €950
+   * delivery & installation fee is entered as the Installation Fee and is already inside
+   * line 1, so adding it again under the totals charged it twice. Always false.
+   */
+  get includeDeliveryFee(): boolean { return false; }
+  set includeDeliveryFee(_value: boolean) { /* no separate delivery fee */ }
   itemDiscount$!:  Observable<number>;
   quoteDiscount$!: Observable<number>;
   totalTax$!:      Observable<number>;
@@ -280,10 +283,9 @@ export class QuickCalculatorComponent implements OnInit, OnDestroy {
     this.calculatorItems$      = this.calculatorItemsSubject$.asObservable();
     this.hasItems$             = this.calculatorItems$.pipe(map(items => items.length > 0));
 
-    // Delivery fee sits under the totals, not in the line items (the API adds it on save).
-    const totals$ = combineLatest([this.calculatorItems$, this.includeDeliveryFeeSubject$]).pipe(
-      map(([items, includeDelivery]) =>
-        this.calcTotals(items, this.discountType, this.discountValue, this.vatRate, includeDelivery)));
+    // No separate delivery fee: it is part of the Installation Fee inside line 1.
+    const totals$ = this.calculatorItems$.pipe(
+      map(items => this.calcTotals(items, this.discountType, this.discountValue, this.vatRate)));
     this.subtotal$      = totals$.pipe(map(t => t.subtotal));
     this.deliveryFee$   = totals$.pipe(map(t => t.deliveryFee));
     this.itemDiscount$  = totals$.pipe(map(t => t.itemDisc));
@@ -1287,7 +1289,7 @@ export class QuickCalculatorComponent implements OnInit, OnDestroy {
     if (items.length === 0) return;
     const customerDetails = this.getPdfCustomerDetails();
     const { subtotal, deliveryFee, itemDisc, quoteDisc, totalTax, total } =
-      this.calcTotals(items, this.discountType, this.discountValue, this.vatRate, this.includeDeliveryFee);
+      this.calcTotals(items, this.discountType, this.discountValue, this.vatRate);
 
     const pdfData: QuotePdfData = {
       quoteNumber:        'ESTIMATE-' + (10000 + Math.floor(Math.random() * 90000)),
@@ -1300,7 +1302,9 @@ export class QuickCalculatorComponent implements OnInit, OnDestroy {
         quantity:    i.quantity,
         unitPrice:   i.unitPrice,
         tax:         i.taxRate,
-        amount:      i.amount
+        amount:      i.amount,
+        productItemId: i.productItemId,
+        addonId:     i.id
       })),
       subtotal,
       deliveryFee,
@@ -1308,7 +1312,8 @@ export class QuickCalculatorComponent implements OnInit, OnDestroy {
       totalTax,
       taxRate:   this.vatRate,
       total,
-      terms: 'This is an estimate only. Final quote subject to site survey.'
+      terms: 'This is an estimate only. Final quote subject to site survey.',
+      allInPricing: true
     };
     this.pdfService.generateQuotePdf(pdfData);
   }
@@ -1345,7 +1350,6 @@ export class QuickCalculatorComponent implements OnInit, OnDestroy {
     this.includeWallSealing        = false;
     this.discountType              = '';
     this.discountValue             = 0;
-    this.includeDeliveryFee        = true;
     this.vatRateOverride           = null;
     this.calculatorItemsSubject$.next([]);
   }
@@ -1465,12 +1469,11 @@ export class QuickCalculatorComponent implements OnInit, OnDestroy {
     localStorage.setItem(this.STORAGE_KEY, JSON.stringify(this.savedQuotes));
   }
 
-  /** Same totals as Create Quote: the delivery fee applies when ticked and there is an awning line. */
-  private calcTotals(items: CalculatorItem[], discountType: string, discountValue: number, vatRate: number,
-                     includeDelivery: boolean) {
+  /** Same totals as Create Quote: no separate delivery fee (it is inside line 1's price). */
+  private calcTotals(items: CalculatorItem[], discountType: string, discountValue: number, vatRate: number) {
     const lines = withoutDeliveryFeeLines(items);
     const t = calculateQuoteTotals(lines, {
-      deliveryFee:     includeDelivery && lines.some(i => i.description.includes('wide x')) ? QUOTE_DELIVERY_FEE : 0,
+      deliveryFee:     0,
       deliveryTaxRate: vatRate,
       discountType,
       discountValue
@@ -1513,7 +1516,7 @@ export class QuickCalculatorComponent implements OnInit, OnDestroy {
     if (items.length === 0) return;
     const now = new Date();
     const { subtotal, total } =
-      this.calcTotals(items, this.discountType, this.discountValue, this.vatRate, this.includeDeliveryFee);
+      this.calcTotals(items, this.discountType, this.discountValue, this.vatRate);
     const customerDetails = this.getPdfCustomerDetails();
     const saved: SavedQuote = {
       id:            now.getTime().toString(),
@@ -1542,7 +1545,6 @@ export class QuickCalculatorComponent implements OnInit, OnDestroy {
     this.calculatorItemsSubject$.next(withoutDeliveryFeeLines(sq.items).map(i => ({ ...i })));
     this.discountType  = sq.discountType;
     this.discountValue = sq.discountValue;
-    this.includeDeliveryFee = sq.includeDeliveryFee ?? true;
     this.vatRateOverride = savedVatRateOverride(sq.items);
     this.customerName = sq.customerName ?? '';
     this.customerAddress = sq.customerAddress ?? '';
@@ -1554,7 +1556,7 @@ export class QuickCalculatorComponent implements OnInit, OnDestroy {
 
   downloadSavedQuotePdf(sq: SavedQuote) {
     const { subtotal, deliveryFee, itemDisc, quoteDisc, totalTax, total } =
-      this.calcTotals(sq.items, sq.discountType, sq.discountValue, sq.vatRate, sq.includeDeliveryFee ?? true);
+      this.calcTotals(sq.items, sq.discountType, sq.discountValue, sq.vatRate);
     this.pdfService.generateQuotePdf({
       quoteNumber:        'ESTIMATE-' + sq.id.slice(-5),
       quoteDate:          new Date(sq.savedAt).toLocaleDateString('en-GB'),
@@ -1569,7 +1571,9 @@ export class QuickCalculatorComponent implements OnInit, OnDestroy {
         quantity:    i.quantity,
         unitPrice:   i.unitPrice,
         tax:         i.taxRate,
-        amount:      i.amount
+        amount:      i.amount,
+        productItemId: i.productItemId,
+        addonId:     i.id
       })),
       subtotal,
       deliveryFee,
@@ -1577,7 +1581,8 @@ export class QuickCalculatorComponent implements OnInit, OnDestroy {
       totalTax,
       taxRate:   sq.vatRate,
       total,
-      terms: 'This is an estimate only. Final quote subject to site survey.'
+      terms: 'This is an estimate only. Final quote subject to site survey.',
+      allInPricing: true
     });
   }
 }

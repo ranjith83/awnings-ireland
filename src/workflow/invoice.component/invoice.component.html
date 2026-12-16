@@ -447,13 +447,6 @@
           <span class="summary-value">€{{ subtotal$ | async | number:'1.2-2' }}</span>
         </div>
         <div class="summary-row">
-          <label class="checkbox-label summary-label" style="margin:0">
-            <input type="checkbox" class="checkbox-input" [(ngModel)]="includeDeliveryFee">
-            <span>Delivery Fee</span>
-          </label>
-          <span class="summary-value">€{{ deliveryFee$ | async | number:'1.2-2' }}</span>
-        </div>
-        <div class="summary-row">
           <span class="summary-label">Total Sales TAX {{ vatRate }}%</span>
           <span class="summary-value">€{{ totalTax$ | async | number:'1.2-2' }}</span>
         </div>

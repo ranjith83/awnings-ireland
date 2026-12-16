@@ -2,6 +2,7 @@ import { Injectable } from '@angular/core';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { ClientConfigService } from './client-config.service';
+import { AllInSourceLine, toAllInLines } from '../workflow/customer-quote-lines';
 
 export interface QuotePdfData {
   quoteNumber: string;
@@ -24,6 +25,8 @@ export interface QuotePdfData {
   total: number;
   terms: string;
   discount?: number;
+  /** Show the awning and everything with it as one all-in line (Create / Final Quote). */
+  allInPricing?: boolean;
 }
 
 export interface QuotePdfItem {
@@ -32,6 +35,10 @@ export interface QuotePdfItem {
   unitPrice: number;
   tax: number;
   amount: number;
+  /** ProductItemType of the line, so standard parts can be merged into the all-in price. */
+  productItemId?: number | null;
+  /** Client-side add-on slot id (unsaved quotes), used for the same purpose. */
+  addonId?: number | null;
 }
 
 export interface InvoicePdfData {
@@ -54,6 +61,8 @@ export interface InvoicePdfData {
   status: string;
   amountPaid?: number;
   amountDue?: number;
+  /** Show the awning and everything with it as one all-in line (Invoice). */
+  allInPricing?: boolean;
 }
 
 export interface InvoicePdfItem {
@@ -62,6 +71,10 @@ export interface InvoicePdfItem {
   unitPrice: number;
   tax: number;
   amount: number;
+  /** ProductItemType of the line, so standard parts can be merged into the all-in price. */
+  productItemId?: number | null;
+  /** Client-side add-on slot id, used for the same purpose. */
+  addonId?: number | null;
 }
 
 @Injectable({
@@ -208,7 +221,7 @@ export class PdfGenerationService {
     // ===== ITEMS TABLE =====
     yPosition = Math.max(customerYPos, quoteInfoYPos) + 10;
 
-    const tableData = data.items.map(item => [
+    const tableData = this.pdfItems(data.items, data.allInPricing).map(item => [
       item.description,
       item.quantity.toFixed(2),
       '€' + item.unitPrice.toFixed(2),
@@ -327,6 +340,15 @@ export class PdfGenerationService {
     doc.text(footerLines, 20, footerY);
 
     return doc;
+  }
+
+  /**
+   * With allInPricing, the awning and everything ticked or filled in with it become one
+   * all-in line; only the heater and the electrician fee (third party) keep their own
+   * price. Only the item lines change: subtotal, VAT and total are the same.
+   */
+  private pdfItems(items: AllInSourceLine[], allInPricing?: boolean): AllInSourceLine[] {
+    return allInPricing ? toAllInLines(items) : items;
   }
 
   // ─────────────────────────────────────────────────────────────────────────
@@ -455,7 +477,7 @@ export class PdfGenerationService {
     autoTable(doc, {
       startY: Math.max(95, customerYPos + 8),
       head: [['Description', 'Quantity', 'Unit Price', 'Tax %', 'Amount EUR']],
-      body: data.items.map(item => [
+      body: this.pdfItems(data.items, data.allInPricing).map(item => [
         item.description,
         item.quantity.toString(),
         `€${item.unitPrice.toFixed(2)}`,
