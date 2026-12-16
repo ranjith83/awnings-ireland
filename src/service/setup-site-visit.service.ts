@@ -171,7 +171,7 @@ export interface SiteVisitPendingCount {
 export class SetupSiteVisitService {
   private apiUrl = `${environment.apiUrl}/api/SiteVisit`;
 
-  /** Live count of site-visit tasks scheduled but not yet carried out — feeds the Site Survey menu badge. */
+  /** Live count of open (not completed) site-visit tasks — feeds the Site Survey menu badge. */
   private pendingCountSubject = new BehaviorSubject<number>(0);
   pendingCount$ = this.pendingCountSubject.asObservable();
 
@@ -188,7 +188,7 @@ export class SetupSiteVisitService {
   }
 
   /**
-   * GET /api/SiteVisit/pending-count — count of scheduled-but-not-carried-out site surveys.
+   * GET /api/SiteVisit/pending-count — count of open Site Visit tasks (the "Site Surveys" tab).
    * Also pushes the value into pendingCount$ so the sidebar badge updates.
    */
   refreshPendingCount(): void {
