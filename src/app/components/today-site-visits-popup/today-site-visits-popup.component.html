@@ -1,0 +1,37 @@
+<div class="tsv-backdrop" *ngIf="isOpen" (click)="close()">
+  <div class="tsv-modal" role="dialog" aria-modal="true" aria-labelledby="tsv-title"
+       (click)="$event.stopPropagation()">
+
+    <div class="tsv-header">
+      <div class="tsv-header-icon">📍</div>
+      <div class="tsv-header-text">
+        <h3 id="tsv-title">
+          You have {{ visits.length }} site visit{{ visits.length === 1 ? '' : 's' }} scheduled today
+        </h3>
+        <p>{{ visits[0].eventDate | date:'EEEE, d MMMM' }}</p>
+      </div>
+      <button class="tsv-close" (click)="close()" aria-label="Close">✕</button>
+    </div>
+
+    <ul class="tsv-list">
+      <li class="tsv-item" *ngFor="let v of visits">
+        <div class="tsv-time">
+          <span class="tsv-time-start">{{ v.eventDate | date:'HH:mm' }}</span>
+          <span class="tsv-time-end">{{ v.endDate | date:'HH:mm' }}</span>
+        </div>
+        <div class="tsv-details">
+          <div class="tsv-customer">{{ v.customerName || 'Unknown customer' }}</div>
+          <div class="tsv-line" *ngIf="v.customerAddress">🏠 {{ v.customerAddress }}</div>
+          <div class="tsv-line" *ngIf="v.customerPhone">📞 {{ v.customerPhone }}</div>
+          <div class="tsv-line tsv-notes" *ngIf="v.notes">{{ v.notes }}</div>
+        </div>
+        <button class="tsv-open-btn" (click)="openVisit(v)">Open</button>
+      </li>
+    </ul>
+
+    <div class="tsv-footer">
+      <button class="tsv-btn tsv-btn--secondary" (click)="viewAll()">View Site Surveys</button>
+      <button class="tsv-btn tsv-btn--primary" (click)="close()">Got it</button>
+    </div>
+  </div>
+</div>

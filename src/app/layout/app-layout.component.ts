@@ -23,6 +23,7 @@ import { ClientConfigService } from '../../service/client-config.service';
 import { InboxNotificationService, InboxNotification } from '../../service/inbox-notification.service';
 import { SetupSiteVisitService } from '../../service/setup-site-visit.service';
 import { FollowUpService } from '../../service/follow-up.service';
+import { TodaySiteVisitsPopupComponent } from '../components/today-site-visits-popup/today-site-visits-popup.component';
 
 interface MenuItem {
   icon: any;
@@ -35,7 +36,7 @@ interface MenuItem {
 @Component({
   selector: 'app-layout',
   standalone: true,
-  imports: [CommonModule, RouterModule, FontAwesomeModule],
+  imports: [CommonModule, RouterModule, FontAwesomeModule, TodaySiteVisitsPopupComponent],
   templateUrl: './app-layout.component.html',
   styleUrl: './app-layout.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush

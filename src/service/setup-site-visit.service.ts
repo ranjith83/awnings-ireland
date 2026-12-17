@@ -188,6 +188,16 @@ export class SetupSiteVisitService {
   }
 
   /**
+   * Today's site survey bookings assigned to the logged-in user (the whole day, including
+   * visits whose start time has passed) — powers the once-a-day login popup.
+   * GET /api/SiteVisit/today/mine
+   */
+  getMySiteVisitsToday(): Observable<ScheduledShowroomInviteDto[]> {
+    return this.http.get<ScheduledShowroomInviteDto[]>(`${this.apiUrl}/today/mine`)
+      .pipe(catchError(this.handleError));
+  }
+
+  /**
    * GET /api/SiteVisit/pending-count — count of open Site Visit tasks (the "Site Surveys" tab).
    * Also pushes the value into pendingCount$ so the sidebar badge updates.
    */
