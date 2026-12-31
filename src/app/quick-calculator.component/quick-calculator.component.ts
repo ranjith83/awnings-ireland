@@ -18,7 +18,7 @@ import {
   WorkflowDto
 } from '../../service/workflow.service';
 import { PdfGenerationService, QuotePdfData } from '../../service/pdf-generation.service';
-import { chargedPrice, nextBracketSelection, nextMotorSelection } from '../../workflow/addon-defaults';
+import { chargedPrice, frameColourLine, nextBracketSelection, nextMotorSelection } from '../../workflow/addon-defaults';
 import { OptionLookupService, OptionLookupDto } from '../../service/option-lookup.service';
 import { NotificationService } from '../../service/notification.service';
 import { CreateQuoteDto, CreateQuoteService, ProductItemType } from '../../service/create-quote.service';
@@ -685,6 +685,8 @@ export class QuickCalculatorComponent implements OnInit, OnDestroy {
     this.hasFrameColour       = false;
     this.frameColourOptions   = [];
     this.selectedFrameColourId = null;
+    this.selectedRalType = '';
+    this.ralCustomCode = '';
     this.frameColourDropdownOpen = false;
     this.removeAddonItem('framecolour');
     this.hasShadePlus    = false;
@@ -837,7 +839,7 @@ export class QuickCalculatorComponent implements OnInit, OnDestroy {
     if (this.includeShadeplus)    this.onShadeplusChange();
     if (this.includeValanceStyle) this.onValanceStyleChange();
     if (this.includeWallSealing)  this.onWallSealingChange();
-    if (this.selectedFrameColourId !== null) this.onFrameColourChange();
+    if (this.selectedFrameColourId !== null || this.selectedRalType === 'nonstandard') this.onFrameColourChange();
   }
 
   onAwningChange() {
@@ -1028,37 +1030,44 @@ export class QuickCalculatorComponent implements OnInit, OnDestroy {
     this.ralCustomCode           = '';
     this.removeAddonItem('ral');
     this.removeAddonItem('framecolour');
+    // Non-standard RAL is charged even when the colour is not one of the listed ones.
+    if (this.selectedRalType === 'nonstandard') this.onFrameColourChange();
   }
 
   onRalCustomCodeChange() {
-    if (this.selectedFrameColourId === null) return;
     const opt = this.frameColourOptions.find(o => o.frameColourOptionId === this.selectedFrameColourId);
-    if (!opt) return;
+    if (!opt && this.selectedRalType !== 'nonstandard') return;
     const items = this.calculatorItemsSubject$.value;
     const idx = items.findIndex(i => i.id === this.getAddonItemId('framecolour'));
     if (idx !== -1) {
-      const desc = this.ralCustomCode
-        ? `Frame Colour - ${opt.description} (${this.ralCustomCode})`
-        : `Frame Colour - ${opt.description}`;
-      items[idx] = { ...items[idx], description: desc };
+      items[idx] = { ...items[idx], description: frameColourLine(opt?.description, this.ralCustomCode) };
       this.calculatorItemsSubject$.next([...items]);
     }
   }
 
   onFrameColourChange() {
-    const opt = this.frameColourOptions.find(o => o.frameColourOptionId === this.selectedFrameColourId);
-    if (!opt) { this.removeAddonItem('framecolour'); return; }
-    const desc = this.ralCustomCode
-      ? `Frame Colour - ${opt.description} (${this.ralCustomCode})`
-      : `Frame Colour - ${opt.description}`;
+    const ralType = this.selectedRalType;
+    const colourId = this.selectedFrameColourId;
+    const opt = this.frameColourOptions.find(o => o.frameColourOptionId === colourId);
+    if (!opt && ralType !== 'nonstandard') { this.removeAddonItem('framecolour'); return; }
+
     const addLine = (price: number) => {
-      this.addOrUpdateAddonItem('framecolour', this.makeItem(desc, 1, price, this.getAddonItemId('framecolour')));
+      this.addOrUpdateAddonItem('framecolour', this.makeItem(
+        frameColourLine(opt?.description, this.ralCustomCode), 1, price, this.getAddonItemId('framecolour')));
     };
-    if (this.selectedRalType === 'standard') { addLine(0); return; }
+
+    if (ralType === 'standard') { addLine(0); return; }
     if (!this.selectedProductId || !this.selectedWidthCm) return;
-    this.workflowService.getNonStandardRALColourPrice(this.selectedProductId, this.selectedWidthCm)
+    const productId = this.selectedProductId;
+    const widthCm = this.selectedWidthCm;
+    this.workflowService.getNonStandardRALColourPrice(productId, widthCm)
       .pipe(takeUntil(this.destroy$))
-      .subscribe(price => addLine(price));
+      .subscribe(price => {
+        // Ignore a price that arrives after the colour, product or width was changed again.
+        if (this.selectedRalType !== ralType || this.selectedFrameColourId !== colourId ||
+            this.selectedProductId !== productId || this.selectedWidthCm !== widthCm) return;
+        addLine(price);
+      });
   }
 
   toggleFrameColourDropdown() { this.frameColourDropdownOpen = !this.frameColourDropdownOpen; }

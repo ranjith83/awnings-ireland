@@ -251,7 +251,7 @@
               <option value="standard">Standard RAL</option>
               <option value="nonstandard">Non-Standard RAL</option>
             </select>
-            <div class="frame-colour-section" *ngIf="frameColourOptions.length > 0">
+            <div class="frame-colour-section" *ngIf="frameColourOptions.length > 0 && (!selectedRalType || filteredFrameColourOptions.length > 0)">
               <div class="custom-dropdown frame-colour-dropdown">
                 <button type="button" class="dropdown-trigger frame-colour-trigger"
                         [disabled]="!selectedRalType"

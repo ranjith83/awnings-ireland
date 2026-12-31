@@ -53,7 +53,7 @@ import {
   VAT_RATE_OPTIONS, autoVatRate, savedVatRateOverride
 } from '../quote.constants';
 import { QuoteTotals, calculateQuoteTotals, calculateSavedTotals, isDeliveryFeeLine } from '../quote-totals';
-import { chargedPrice, nextBracketSelection, nextMotorSelection } from '../addon-defaults';
+import { chargedPrice, frameColourLine, nextBracketSelection, nextMotorSelection } from '../addon-defaults';
 @Component({
   selector: 'app-invoice',
   standalone: true,
@@ -735,7 +735,7 @@ export class InvoiceComponent implements OnInit, OnDestroy {
     this.selectedWidthCm = this.resolveCeilingWidth(this.enteredWidthCm);
     this.reloadArmTypeDependents();
     this.checkAndGenerateFirstLineItem();
-    if (this.selectedFrameColourId !== null) this.onFrameColourChange();
+    if (this.selectedFrameColourId !== null || this.selectedRalType === 'nonstandard') this.onFrameColourChange();
     if (this.includeShadeplus)    this.onShadeplusChange();
     if (this.includeValanceStyle) this.onValanceStyleChange();
     if (this.includeWallSealing)  this.onWallSealingChange();
@@ -910,10 +910,12 @@ export class InvoiceComponent implements OnInit, OnDestroy {
     this.ralCustomCode           = '';
     this.removeAddonLineItem('ral');
     this.removeAddonLineItem('framecolour');
+    // Non-standard RAL is charged even when the colour is not one of the listed ones.
+    if (this.selectedRalType === 'nonstandard') this.onFrameColourChange();
   }
 
   onRalCustomCodeChange() {
-    if (this.selectedFrameColourId !== null) this.onFrameColourChange();
+    if (this.selectedFrameColourId !== null || this.selectedRalType === 'nonstandard') this.onFrameColourChange();
   }
 
   toggleFrameColourDropdown() { this.frameColourDropdownOpen = !this.frameColourDropdownOpen; }
@@ -945,22 +947,33 @@ export class InvoiceComponent implements OnInit, OnDestroy {
   }
 
   onFrameColourChange() {
-    const opt = this.frameColourOptions.find(o => o.frameColourOptionId === this.selectedFrameColourId);
-    if (!opt) { this.removeAddonLineItem('framecolour'); return; }
+    const ralType = this.selectedRalType;
+    const colourId = this.selectedFrameColourId;
+    const opt = this.frameColourOptions.find(o => o.frameColourOptionId === colourId);
+    if (!opt && ralType !== 'nonstandard') { this.removeAddonLineItem('framecolour'); return; }
+
+    const addLine = (price: number) => {
+      const lineItem: InvoiceItemDisplay = {
+        description: frameColourLine(opt?.description, this.ralCustomCode),
+        quantity: 1, unitPrice: price,
+        taxRate: this.vatRate, discountPercentage: 0,
+        unit: 'pcs', totalPrice: this.calculateItemTotal(1, price, this.vatRate, 0),
+        id: this.getAddonItemId('framecolour')
+      };
+      this.addOrUpdateAddonLineItem('framecolour', lineItem);
+    };
+
+    if (ralType === 'standard') { addLine(0); return; }
     if (!this.selectedModelId || !this.selectedWidthCm) return;
-    this.workflowService.getFrameColourPrice(this.selectedModelId, opt.frameColourOptionId, this.selectedWidthCm)
+    const productId = this.selectedModelId;
+    const widthCm = this.selectedWidthCm;
+    this.workflowService.getNonStandardRALColourPrice(productId, widthCm)
       .pipe(takeUntil(this.destroy$))
       .subscribe(price => {
-        const desc = this.ralCustomCode
-          ? `Frame Colour - ${opt.description} (${this.ralCustomCode})`
-          : `Frame Colour - ${opt.description}`;
-        const lineItem: InvoiceItemDisplay = {
-          description: desc, quantity: 1, unitPrice: price,
-          taxRate: this.vatRate, discountPercentage: 0,
-          unit: 'pcs', totalPrice: this.calculateItemTotal(1, price, this.vatRate, 0),
-          id: this.getAddonItemId('framecolour')
-        };
-        this.addOrUpdateAddonLineItem('framecolour', lineItem);
+        // Ignore a price that arrives after the colour, product or width was changed again.
+        if (this.selectedRalType !== ralType || this.selectedFrameColourId !== colourId ||
+            this.selectedModelId !== productId || this.selectedWidthCm !== widthCm) return;
+        addLine(price);
       });
   }
 

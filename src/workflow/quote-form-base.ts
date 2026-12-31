@@ -29,7 +29,7 @@ import {
   QUOTE_DELIVERY_FEE, QUOTE_NON_EXTRAS_PATTERN, formatCmAsMetres,
 } from './quote.constants';
 import { QuoteTotals, calculateQuoteTotals, calculateSavedTotals, isDeliveryFeeLine } from './quote-totals';
-import { chargedPrice, nextBracketSelection, nextMotorSelection } from './addon-defaults';
+import { NON_STANDARD_RAL_LABEL, chargedPrice, frameColourLine, nextBracketSelection, nextMotorSelection } from './addon-defaults';
 import { QuoteModelSummary, quoteModelSummary, utcDate } from './quote-summary';
 
 export interface QuoteItemDisplay {
@@ -403,6 +403,8 @@ export abstract class QuoteFormBase implements OnDestroy {
     this.hasFrameColour      = false;
     this.frameColourOptions  = [];
     this.selectedFrameColourId = null;
+    this.selectedRalType = '';
+    this.ralCustomCode = '';
     if (!this.quoteFormRestoreItems) this.removeAddonLineItem(ADDON_SLOT.FRAMECOLOUR);
     this.shadePlusOptions = [];
     this.shadePlusAllRows = [];
@@ -580,7 +582,7 @@ export abstract class QuoteFormBase implements OnDestroy {
     if (this.includeShadeplus)               this.onShadeplusChange();
     if (this.includeValanceStyle)            this.onValanceStyleChange();
     if (this.includeWallSealing)             this.onWallSealingChange();
-    if (this.selectedFrameColourId !== null) this.onFrameColourChange();
+    if (this.selectedFrameColourId !== null || this.selectedRalType === 'nonstandard') this.onFrameColourChange();
     this.cdr.markForCheck();
   }
 
@@ -739,19 +741,17 @@ export abstract class QuoteFormBase implements OnDestroy {
     this.ralCustomCode           = '';
     this.removeAddonLineItem(ADDON_SLOT.RAL);
     this.removeAddonLineItem(ADDON_SLOT.FRAMECOLOUR);
+    // Non-standard RAL is charged even when the colour is not one of the listed ones.
+    if (this.selectedRalType === 'nonstandard') this.onFrameColourChange();
   }
 
   onRalCustomCodeChange() {
-    if (this.selectedFrameColourId === null) return;
     const opt = this.frameColourOptions.find(o => o.frameColourOptionId === this.selectedFrameColourId);
-    if (!opt) return;
+    if (!opt && this.selectedRalType !== 'nonstandard') return;
     const items = this.quoteItemsSubject$.value;
     const idx = items.findIndex(i => i.id === this.getAddonItemId(ADDON_SLOT.FRAMECOLOUR));
     if (idx !== -1) {
-      const desc = this.ralCustomCode
-        ? `Frame Colour - ${opt.description} (${this.ralCustomCode})`
-        : `Frame Colour - ${opt.description}`;
-      items[idx] = { ...items[idx], description: desc };
+      items[idx] = { ...items[idx], description: frameColourLine(opt?.description, this.ralCustomCode) };
       this.quoteItemsSubject$.next([...items]);
       this.cdr.markForCheck();
     }
@@ -916,31 +916,32 @@ export abstract class QuoteFormBase implements OnDestroy {
   }
 
   onFrameColourChange() {
-    const opt = this.frameColourOptions.find(o => o.frameColourOptionId === this.selectedFrameColourId);
-    if (!opt) { this.removeAddonLineItem(ADDON_SLOT.FRAMECOLOUR); return; }
-
-    const desc = this.ralCustomCode
-      ? `Frame Colour - ${opt.description} (${this.ralCustomCode})`
-      : `Frame Colour - ${opt.description}`;
+    const ralType = this.selectedRalType;
+    const colourId = this.selectedFrameColourId;
+    const opt = this.frameColourOptions.find(o => o.frameColourOptionId === colourId);
+    if (!opt && ralType !== 'nonstandard') { this.removeAddonLineItem(ADDON_SLOT.FRAMECOLOUR); return; }
 
     const addLine = (price: number) => {
       this.addOrUpdateAddonLineItem(ADDON_SLOT.FRAMECOLOUR, {
-        description: desc,
+        description: frameColourLine(opt?.description, this.ralCustomCode),
         quantity: 1, unitPrice: price, taxRate: this.vatRate, discountPercentage: 0,
         amount: this.calculateAmount(1, price, this.vatRate, 0),
         id: this.getAddonItemId(ADDON_SLOT.FRAMECOLOUR)
       });
     };
 
-    if (this.selectedRalType === 'standard') {
-      addLine(0);
-      return;
-    }
-
+    if (ralType === 'standard') { addLine(0); return; }
     if (!this.selectedModelId || !this.selectedWidthCm) return;
-    this.workflowService.getNonStandardRALColourPrice(this.selectedModelId, this.selectedWidthCm)
+    const productId = this.selectedModelId;
+    const widthCm = this.selectedWidthCm;
+    this.workflowService.getNonStandardRALColourPrice(productId, widthCm)
       .pipe(takeUntil(this.destroy$))
-      .subscribe(price => addLine(price));
+      .subscribe(price => {
+        // Ignore a price that arrives after the colour, product or width was changed again.
+        if (this.selectedRalType !== ralType || this.selectedFrameColourId !== colourId ||
+            this.selectedModelId !== productId || this.selectedWidthCm !== widthCm) return;
+        addLine(price);
+      });
   }
 
   onMotorChange() {
@@ -1234,6 +1235,8 @@ export abstract class QuoteFormBase implements OnDestroy {
         this.selectedFrameColourId = frameOption.frameColourOptionId;
         const nonStandard = frameOption.isNonStandardRAL as unknown;
         this.selectedRalType = nonStandard === true || nonStandard === 1 || nonStandard === '1' ? 'nonstandard' : 'standard';
+      } else if (matches(frameDescription, NON_STANDARD_RAL_LABEL)) {
+        this.selectedRalType = 'nonstandard';
       }
       this.ralCustomCode = frameItem.description.match(/\(([^)]*)\)\s*$/)?.[1] ?? '';
     }

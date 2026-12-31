@@ -62,3 +62,12 @@ export function chargedPrice(option: { price: number; isPriceIgnored?: boolean }
 function sameNames(a: string[], b: string[]): boolean {
   return a.length === b.length && a.every(n => b.includes(n));
 }
+
+/** Shown on the quote when a non-standard RAL is charged without picking a listed frame colour. */
+export const NON_STANDARD_RAL_LABEL = 'Non-Standard RAL';
+
+/** Line text for a frame colour: the listed colour, or any RAL colour typed by the user. */
+export function frameColourLine(colour: string | undefined, ralCode: string): string {
+  const code = ralCode.trim();
+  return `Frame Colour - ${colour ?? NON_STANDARD_RAL_LABEL}` + (code ? ` (${code})` : '');
+}
