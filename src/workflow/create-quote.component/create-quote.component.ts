@@ -17,6 +17,7 @@ import { PdfGenerationService, QuotePdfData } from '../../service/pdf-generation
 import { EmailTaskService, SendDirectEmailPayload, EmailAttachmentPayload } from '../../service/email-task.service';
 import { NotificationService } from '../../service/notification.service';
 import { QuoteFormBase, QuoteItemDisplay } from '../quote-form-base';
+import { tagAddonLines } from '../saved-addons';
 import { allInLinesOfQuote } from '../customer-quote-lines';
 import { OptionLookupDto } from '../../service/option-lookup.service';
 
@@ -154,9 +155,7 @@ export class CreateQuoteComponent extends QuoteFormBase implements OnInit {
     this.corrosionProtectionPrice      = 0;
     this.over50Km                      = false;
     this.includeShadeplus              = false;
-    this.shadePlusAllRows = [];
-    this.shadePlusOptions = [];
-    this.shadePlusHasMultiple = false;
+    // The ShadePlus options stay: they belong to the product, which is still selected.
     this.selectedShadePlusId = null;
     this.selectedShadePlusDescription = '';
     this.includeValanceStyle = false;
@@ -169,13 +168,23 @@ export class CreateQuoteComponent extends QuoteFormBase implements OnInit {
     this.enteredWidthCm = null;
     this.selectedWidthCm = null;
     this.selectedAwning = null;
-    const first = this.quoteItemsSubject$.value.find(i => i.description.includes('wide x'));
-    this.quoteFormSupplyFitIncluded = !!first?.description.toLowerCase().includes('supply & fit');
-    this.quoteItemsSubject$.next(first ? [first] : []);
+    // Start empty: a leftover awning line or discount would show a total that belongs to no quote.
+    this.discountType = '';
+    this.discountValue = 0;
+    this.quoteItemsSubject$.next([]);
     this.includeDeliveryFee = true;
     this.updateQuoteItemsVatRate();
     this.ensureDefaultDeliveryFee();
     this.notificationService.success('');
+  }
+
+  /** Clears the form shortly after a save, unless a quote was opened for editing meanwhile. */
+  private resetFormAfterSave() {
+    setTimeout(() => {
+      if (this.editingQuote) return;
+      this.resetFormPartial();
+      this.cdr.markForCheck();
+    }, 2000);
   }
 
   // ── Existing quotes grid ────────────────────────────────────────────────────
@@ -237,7 +246,7 @@ export class CreateQuoteComponent extends QuoteFormBase implements OnInit {
       amount:             this.calculateAmount(qi.quantity, qi.unitPrice, qi.taxRate, qi.discountPercentage)
     } as QuoteItemDisplay));
     this.restoreDeliveryFeeChoice(quote);
-    this.quoteItemsSubject$.next(items);
+    this.quoteItemsSubject$.next(tagAddonLines(items));
     this.ensureDefaultDeliveryFee();
     const restoredItems = this.quoteItemsSubject$.value;
     this.quoteFormRestoreItems = restoredItems;
@@ -303,7 +312,7 @@ export class CreateQuoteComponent extends QuoteFormBase implements OnInit {
           this.workflowStateService.notifyStepCompleted('create-quote');
           const pdfBase64 = await this.generatePdf(createdQuote);
           if (this.emailToCustomer) this.sendQuoteEmail(createdQuote, pdfBase64);
-          setTimeout(() => this.resetFormPartial(), 2000);
+          this.resetFormAfterSave();
         }),
         catchError(error => {
           this.notificationService.error(error.message || 'Error generating quote. Please try again.');
@@ -320,8 +329,9 @@ export class CreateQuoteComponent extends QuoteFormBase implements OnInit {
       followUpDate:     this.followUpDate,
       notes:            this.notes,
       terms:            this.terms,
-      discountType:     this.discountType  || undefined,
-      discountValue:    this.discountValue || undefined,
+      // Sent even when empty: the API keeps the old discount when these are missing.
+      discountType:     this.discountType,
+      discountValue:    this.discountType ? this.discountValue || 0 : 0,
       windSensorOption: this.selectedWindSensor || undefined,
       fabricCode:       this.fabricCode         || undefined,
       includeDeliveryFee: this.includeDeliveryFee,
@@ -350,7 +360,7 @@ export class CreateQuoteComponent extends QuoteFormBase implements OnInit {
           this.notificationService.success(`Quote ${updatedQuote.quoteNumber} updated successfully!`);
           const pdfBase64 = await this.generatePdf(updatedQuote);
           if (this.emailToCustomer) this.sendQuoteEmail(updatedQuote, pdfBase64);
-          setTimeout(() => this.resetFormPartial(), 2000);
+          this.resetFormAfterSave();
         }),
         catchError(error => {
           this.notificationService.error(error.message || 'Error updating quote. Please try again.');

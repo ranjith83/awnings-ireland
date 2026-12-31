@@ -52,7 +52,8 @@ export function calculateQuoteTotals(items: TotalsLine[], options: QuoteTotalsOp
 
   const discountBase = subtotal + deliveryFee;
   let quoteDiscount = 0;
-  if (options.discountType && (options.discountValue || 0) > 0) {
+  // No lines, nothing to discount: otherwise a fixed discount shows a negative total.
+  if (discountBase > 0 && options.discountType && (options.discountValue || 0) > 0) {
     if (options.discountType === 'Percentage') quoteDiscount = discountBase * (options.discountValue! / 100);
     else if (options.discountType === 'Fixed') quoteDiscount = options.discountValue!;
   }

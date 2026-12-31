@@ -26,10 +26,11 @@ import {
   ADDON_ITEM_IDS, ADDON_SLOT, ADDON_SLOT_ORDER, AddonSlot,
   CORROSION_PROTECTION_MULTIPLIER, QUOTE_BRACKET_ID_OFFSET, QUOTE_ELECTRICIAN_PRICE, QUOTE_VAT_RATE,
   QUOTE_SUPPLY_ONLY_VAT_RATE, QUOTE_OVER_50KM_PRICE, VAT_RATE_OPTIONS, autoVatRate, savedVatRateOverride,
-  QUOTE_DELIVERY_FEE, QUOTE_NON_EXTRAS_PATTERN, formatCmAsMetres,
+  QUOTE_DELIVERY_FEE, formatCmAsMetres,
 } from './quote.constants';
 import { QuoteTotals, calculateQuoteTotals, calculateSavedTotals, isDeliveryFeeLine } from './quote-totals';
-import { NON_STANDARD_RAL_LABEL, chargedPrice, frameColourLine, nextBracketSelection, nextMotorSelection } from './addon-defaults';
+import { addonSelectionsFromLines, bracketsWithoutKeptLine, isKeptBracketLine } from './saved-addons';
+import { chargedPrice, frameColourLine, nextBracketSelection, nextMotorSelection } from './addon-defaults';
 import { QuoteModelSummary, quoteModelSummary, utcDate } from './quote-summary';
 
 export interface QuoteItemDisplay {
@@ -667,9 +668,10 @@ export abstract class QuoteFormBase implements OnDestroy {
     if (!this.selectedBrackets || this.selectedBrackets.length === 0) return;
 
     const allBrackets = this.bracketsSubject$.value;
+    const needLine = bracketsWithoutKeptLine(this.quoteItemsSubject$.value, this.selectedBrackets);
     const seen = new Set<string>();
     const selected = allBrackets.filter(b => {
-      if (!this.selectedBrackets.includes(b.bracketName)) return false;
+      if (!needLine.includes(b.bracketName)) return false;
       if (seen.has(b.bracketName)) return false;
       seen.add(b.bracketName);
       return true;
@@ -977,6 +979,12 @@ export abstract class QuoteFormBase implements OnDestroy {
   }
 
   onInstallationFeeChange() {
+    if (this.quoteFormRestoreItems && this.calculatedPrice <= 0 &&
+        this.quoteItemsSubject$.value.some(item => /\bwide x\b/i.test(item.description))) {
+      // Without the base price the awning line would drop to just the fee.
+      this.notificationService.error('The awning base price is not available, so the fee was not applied. Change the awning line price instead.');
+      return;
+    }
     this.removeAddonLineItem(ADDON_SLOT.INSTALLATION);
     const items = this.quoteItemsSubject$.value.filter(item =>
       !/^installation fee$/i.test(item.description.trim())
@@ -1163,94 +1171,46 @@ export abstract class QuoteFormBase implements OnDestroy {
     this.quoteFormSupplyFitIncluded = false;
   }
 
+  /**
+   * Splits the saved awning price into base price + installation fee, so that changing the
+   * fee later rebuilds the line from the right base price.
+   */
   protected restoreQuoteInstallationFee(): void {
     const baseItem = this.quoteFormRestoreBaseItem;
-    if (!baseItem || !this.quoteFormSupplyFitIncluded || !this.selectedModelId ||
-        !this.selectedWidthCm || !this.selectedAwning) {
-      this.installationFee = 0;
+    // The awning line was already rebuilt (new size or fee): its price is up to date.
+    if (baseItem && !this.quoteItemsSubject$.value.includes(baseItem)) return;
+
+    this.installationFee = 0;
+    this.calculatedPrice = 0;
+    if (!baseItem) return;
+    if (!this.quoteFormSupplyFitIncluded) {
+      this.calculatedPrice = baseItem.unitPrice;   // Supply Only: the whole price is the base price
       return;
     }
+    if (!this.selectedModelId || !this.selectedWidthCm || !this.selectedAwning) return;
     this.workflowService.getProjectionPriceForProduct(this.selectedModelId, this.selectedWidthCm, this.selectedAwning)
       .pipe(takeUntil(this.destroy$), catchError(() => of(0)))
       .subscribe(basePrice => {
-        this.installationFee = Math.max(0, baseItem.unitPrice - basePrice);
+        // Ignore a price that arrives after another quote was opened or the line was rebuilt.
+        if (!basePrice || !this.quoteItemsSubject$.value.includes(baseItem)) return;
+        this.calculatedPrice = basePrice;
+        this.installationFee = Math.max(0, Math.round((baseItem.unitPrice - basePrice) * 100) / 100);
         this.cdr.markForCheck();
       });
   }
 
   protected restoreQuoteAddonSelections(): void {
-    const items = this.quoteFormRestoreItems;
-    if (!items) return;
-    const findType = (type: ProductItemType) => items.find(item => Number(item.productItemId) === type);
-    const matches = (left: string, right: string) =>
-      this.stripSurchargePrefix(left).trim().toLowerCase() === this.stripSurchargePrefix(right).trim().toLowerCase();
-
-    const bracketItems = items.filter(item => Number(item.productItemId) === ProductItemType.Brackets);
-    this.selectedBrackets = bracketItems.map(item =>
-      this.bracketsSubject$.value.find(option => matches(option.bracketName, item.description))?.bracketName ?? item.description
-    );
-
-    const motorItem = findType(ProductItemType.Motors);
-    this.selectedMotor = motorItem
-      ? this.motorsSubject$.value.find(option => matches(option.description, motorItem.description))?.motorId.toString() ?? ''
-      : '';
-    const heaterItem = findType(ProductItemType.Heaters);
-    this.selectedHeater = heaterItem
-      ? this.heatersSubject$.value.find(option => matches(option.description, heaterItem.description))?.heaterId.toString() ?? ''
-      : '';
-    const controlItem = findType(ProductItemType.Controls);
-    this.selectedControl = controlItem
-      ? this.controlsSubject$.value.find(option => matches(option.description, controlItem.description))?.controlId.toString() ?? ''
-      : '';
-    const lightingItem = findType(ProductItemType.LightingCassettes);
-    this.selectedLightingCassette = lightingItem
-      ? this.lightingCassettesSubject$.value.find(option => matches(option.description, lightingItem.description))?.lightingId.toString() ?? ''
-      : '';
-
-    const shadeItem = findType(ProductItemType.ShadePlus);
-    this.includeShadeplus = !!shadeItem;
-    this.selectedShadePlusId = null;
-    this.selectedShadePlusDescription = '';
-    if (shadeItem) {
-      const shadeOption = this.shadePlusOptions.find(option => matches(option.description, shadeItem.description));
-      if (shadeOption) {
-        this.selectedShadePlusId = shadeOption.shadePlusId;
-        this.selectedShadePlusDescription = shadeOption.description;
-      }
-    }
-
-    const valanceItem = findType(ProductItemType.Valance);
-    this.includeValanceStyle = !!valanceItem;
-    this.selectedValanceType = valanceItem?.description.match(/valance style\s+(.+)$/i)?.[1] ?? '';
-    this.includeWallSealing = !!findType(ProductItemType.WallSealingProfile);
-
-    const frameItem = findType(ProductItemType.FrameColour);
-    this.selectedRalType = findType(ProductItemType.NonStandardRals) ? 'nonstandard' : '';
-    this.selectedFrameColourId = null;
-    this.ralCustomCode = '';
-    if (frameItem) {
-      const frameDescription = frameItem.description.replace(/^frame colour\s*-\s*/i, '').replace(/\s*\([^)]*\)\s*$/, '');
-      const frameOption = this.frameColourOptions.find(option => matches(option.description, frameDescription));
-      if (frameOption) {
-        this.selectedFrameColourId = frameOption.frameColourOptionId;
-        const nonStandard = frameOption.isNonStandardRAL as unknown;
-        this.selectedRalType = nonStandard === true || nonStandard === 1 || nonStandard === '1' ? 'nonstandard' : 'standard';
-      } else if (matches(frameDescription, NON_STANDARD_RAL_LABEL)) {
-        this.selectedRalType = 'nonstandard';
-      }
-      this.ralCustomCode = frameItem.description.match(/\(([^)]*)\)\s*$/)?.[1] ?? '';
-    }
-
-    const corrosionItem = items.find(item => /^corrosion protection$/i.test(item.description.trim()));
-    this.includeCorrosionProtection = !!corrosionItem;
-    this.corrosionProtectionPrice = corrosionItem?.unitPrice ?? 0;
-    this.over50Km = items.some(item => /travel surcharge\s*-\s*over 50km/i.test(item.description));
-    this.includeElectrician = items.some(item => /qualified electrician/i.test(item.description));
-    const baseItem = items.find(item => /\bwide x\b/i.test(item.description));
-    const extraItem = items.find(item => !item.productItemId && item !== baseItem &&
-      !QUOTE_NON_EXTRAS_PATTERN.test(item.description.trim()));
-    this.extrasDescription = extraItem?.description ?? '';
-    this.extrasPrice = extraItem?.unitPrice ?? 0;
+    if (!this.quoteFormRestoreItems) return;
+    // Read the current lines, not the saved ones, so options that load late never undo an edit.
+    Object.assign(this, addonSelectionsFromLines(this.quoteItemsSubject$.value, {
+      brackets:     this.bracketsSubject$.value,
+      motors:       this.motorsSubject$.value,
+      heaters:      this.heatersSubject$.value,
+      controls:     this.controlsSubject$.value,
+      lighting:     this.lightingCassettesSubject$.value,
+      shadePlus:    this.shadePlusOptions,
+      frameColours: this.frameColourOptions
+    }));
     this.cdr.markForCheck();
   }
 
@@ -1312,7 +1272,8 @@ export abstract class QuoteFormBase implements OnDestroy {
 
   protected removeAllBracketLineItems() {
     const items    = this.quoteItemsSubject$.value;
-    const filtered = items.filter(i => !i.id || i.id < QUOTE_BRACKET_ID_OFFSET);
+    const filtered = items.filter(i =>
+      !i.id || i.id < QUOTE_BRACKET_ID_OFFSET || isKeptBracketLine(i, this.selectedBrackets));
     if (filtered.length !== items.length) { this.quoteItemsSubject$.next(filtered); this.cdr.markForCheck(); }
   }
 

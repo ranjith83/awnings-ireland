@@ -49,10 +49,11 @@ import { NotificationService } from '../../service/notification.service';
 import { NavService } from '../../service/nav.service';
 import {
   CORROSION_PROTECTION_MULTIPLIER, QUOTE_DELIVERY_FEE, QUOTE_ELECTRICIAN_PRICE, QUOTE_OVER_50KM_PRICE,
-  QUOTE_SUPPLY_ONLY_VAT_RATE, QUOTE_VAT_RATE, formatCmAsMetres, parseAwningDimensions,
+  QUOTE_BRACKET_ID_OFFSET, QUOTE_SUPPLY_ONLY_VAT_RATE, QUOTE_VAT_RATE, formatCmAsMetres, parseAwningDimensions,
   VAT_RATE_OPTIONS, autoVatRate, savedVatRateOverride
 } from '../quote.constants';
 import { QuoteTotals, calculateQuoteTotals, calculateSavedTotals, isDeliveryFeeLine } from '../quote-totals';
+import { addonSelectionsFromLines, bracketsWithoutKeptLine, isKeptBracketLine, tagAddonLines } from '../saved-addons';
 import { chargedPrice, frameColourLine, nextBracketSelection, nextMotorSelection } from '../addon-defaults';
 @Component({
   selector: 'app-invoice',
@@ -88,6 +89,7 @@ export class InvoiceComponent implements OnInit, OnDestroy {
   private readonly includeDeliveryFeeSubject$ = new BehaviorSubject<boolean>(false);
   get includeDeliveryFee(): boolean { return false; }
   set includeDeliveryFee(_value: boolean) { /* no separate delivery fee */ }
+  invoiceDiscount$!: Observable<number>;
   totalTax$!: Observable<number>;
   totalAmount$!: Observable<number>;
   isFormValid$!: Observable<boolean>;
@@ -197,6 +199,15 @@ export class InvoiceComponent implements OnInit, OnDestroy {
     const vat = this.vatRate;
     this.invoiceItemsSubject$.next(this.invoiceItemsSubject$.value.map(i => ({ ...i, taxRate: vat })));
   }
+
+  /** Discount on the whole invoice, taken over from the quote: '' | 'Percentage' | 'Fixed'. */
+  discountType = '';
+  discountValue = 0;
+
+  onDiscountChange() {
+    this.invoiceItemsSubject$.next([...this.invoiceItemsSubject$.value]);
+  }
+
   emailToCustomer: boolean = false;
 
   // RAL — dropdown: '' | 'standard' | 'nonstandard'
@@ -319,6 +330,7 @@ export class InvoiceComponent implements OnInit, OnDestroy {
     );
     this.subtotal$    = totals$.pipe(map(t => t.subtotal));
     this.deliveryFee$ = totals$.pipe(map(t => t.deliveryFee));
+    this.invoiceDiscount$ = totals$.pipe(map(t => t.quoteDiscount));
     this.totalTax$    = totals$.pipe(map(t => t.totalTax));
     this.totalAmount$ = totals$.pipe(map(t => t.total));
     
@@ -404,7 +416,7 @@ export class InvoiceComponent implements OnInit, OnDestroy {
     if (!this.selectedWorkflowId) return;
 
     this.workflowId = this.selectedWorkflowId;
-    
+    this.selectedQuote = null;
 
 
     
@@ -421,8 +433,8 @@ export class InvoiceComponent implements OnInit, OnDestroy {
     
     this.quotesSubject$.next([]);
     this.selectedQuoteId = null;
-    this.invoiceItemsSubject$.next([]);
     this.resetSelections();
+    this.invoiceItemsSubject$.next([]);
 
     this.isLoading$.next(true);
     this.quoteService.getQuotesByWorkflowId(this.selectedWorkflowId)
@@ -509,7 +521,7 @@ export class InvoiceComponent implements OnInit, OnDestroy {
       if (v) {
         this.workflowService.getFrameColourOptions(this.selectedModelId!)
           .pipe(takeUntil(this.destroy$), catchError(() => of([])))
-          .subscribe(opts => { this.frameColourOptions = opts; this.cdr.markForCheck(); });
+          .subscribe(opts => { this.frameColourOptions = opts; this.syncAddonSelections(); this.cdr.markForCheck(); });
       }
     });
 
@@ -529,6 +541,7 @@ export class InvoiceComponent implements OnInit, OnDestroy {
           this.selectedShadePlusId          = this.shadePlusOptions[0].shadePlusId;
           this.selectedShadePlusDescription = this.shadePlusOptions[0].description;
         }
+        this.syncAddonSelections();
         this.cdr.markForCheck();
       });
 
@@ -541,17 +554,17 @@ export class InvoiceComponent implements OnInit, OnDestroy {
     this.workflowService.getHeatersForProduct(this.selectedModelId)
       .pipe(
         takeUntil(this.destroy$),
-        tap(heaters => this.heatersSubject$.next(heaters)),
+        tap(heaters => { this.heatersSubject$.next(heaters); this.syncAddonSelections(); }),
         catchError(() => of([]))
       )
       .subscribe();
 
     this.workflowService.getLightingCassettesForProduct(this.selectedModelId)
-      .pipe(takeUntil(this.destroy$), tap(v => this.lightingCassettesSubject$.next(v)), catchError(() => of([])))
+      .pipe(takeUntil(this.destroy$), tap(v => { this.lightingCassettesSubject$.next(v); this.syncAddonSelections(); }), catchError(() => of([])))
       .subscribe();
 
     this.workflowService.getControlsForProduct(this.selectedModelId)
-      .pipe(takeUntil(this.destroy$), tap(v => this.controlsSubject$.next(v)), catchError(() => of([])))
+      .pipe(takeUntil(this.destroy$), tap(v => { this.controlsSubject$.next(v); this.syncAddonSelections(); }), catchError(() => of([])))
       .subscribe();
   }
 
@@ -593,9 +606,11 @@ export class InvoiceComponent implements OnInit, OnDestroy {
 
     // Same VAT rate as the quote (the dropdown shows it when it isn't the automatic one).
     this.vatRateOverride = savedVatRateOverride(quote.quoteItems || []);
+    this.discountType  = quote.discountType  || '';
+    this.discountValue = this.discountType ? quote.discountValue || 0 : 0;
     // Same choice as the quote: ticked when it has a "Delivery Fee" line.
     this.includeDeliveryFee = (quote.quoteItems || []).some(i => isDeliveryFeeLine(i.description));
-    this.invoiceItemsSubject$.next(items);
+    this.invoiceItemsSubject$.next(tagAddonLines(items));
     this.ensureDefaultDeliveryFee();
   }
 
@@ -603,7 +618,9 @@ export class InvoiceComponent implements OnInit, OnDestroy {
   private calcInvoiceTotals(items: InvoiceItemDisplay[]): QuoteTotals {
     return calculateQuoteTotals(items, {
       deliveryFee:     items.length && this.includeDeliveryFee ? QUOTE_DELIVERY_FEE : 0,
-      deliveryTaxRate: this.vatRate
+      deliveryTaxRate: this.vatRate,
+      discountType:    this.discountType,
+      discountValue:   this.discountValue
     });
   }
 
@@ -661,43 +678,31 @@ export class InvoiceComponent implements OnInit, OnDestroy {
         this.restorePricingFromQuote();
       }
 
-      const brackets = this.bracketsSubject$.value;
-      const motors = this.motorsSubject$.value;
-      const heaters = this.heatersSubject$.value;
-      
-      quote.quoteItems.forEach((item, index) => {
-        if (index === 0) return;
-        
-        const desc = item.description.toLowerCase();
-        
-        // Quote lines store bracket names without the "Surcharge for" prefix
-        const bracket = brackets.find(b => desc.includes(this.stripSurchargePrefix(b.bracketName).toLowerCase()));
-        if (bracket && !this.selectedBrackets.includes(bracket.bracketName)) {
-          this.selectedBrackets = [...this.selectedBrackets, bracket.bracketName];
-        }
-        
-        const motor = motors.find(m => desc.includes(m.description.toLowerCase()) || desc.includes('motor'));
-        if (motor) this.selectedMotor = motor.motorId.toString();
-        
-        // Match on the exact description: there are now many heaters per product, so a generic
-        // "heater" keyword match would always pick the first option.
-        const heater = heaters.find(h => desc === h.description.trim().toLowerCase())
-          ?? heaters.find(h => desc.includes(h.description.trim().toLowerCase()));
-        if (heater) this.selectedHeater = heater.heaterId.toString();
-        
-        if (desc.includes('electric connection') || desc.includes('qualified electrician')) {
-          this.includeElectrician = true;
-          this.electricianPrice = item.unitPrice;
-        }
-        // Installation fee is restored by restorePricingFromQuote() from the
-        // Supply & Fit awning line (as in Create Quote), not from a text match.
-      });
+      this.syncAddonSelections();
+      const electrician = quote.quoteItems.find(i => /qualified electrician/i.test(i.description));
+      this.electricianPrice = electrician?.unitPrice ?? QUOTE_ELECTRICIAN_PRICE;
       this.selectedWindSensor = quote.windSensorOption || '';
-      this.fabricCode         = quote.fabricCode       || '';
     }
   }
 
+  /** Sets the add-on controls from the lines when the invoice comes from a quote. */
+  private syncAddonSelections() {
+    if (!this.selectedQuote) return;
+    Object.assign(this, addonSelectionsFromLines(this.invoiceItemsSubject$.value, {
+      brackets:     this.bracketsSubject$.value,
+      motors:       this.motorsSubject$.value,
+      heaters:      this.heatersSubject$.value,
+      controls:     this.controlsSubject$.value,
+      lighting:     this.lightingCassettesSubject$.value,
+      shadePlus:    this.shadePlusOptions,
+      frameColours: this.frameColourOptions
+    }));
+    this.cdr.markForCheck();
+  }
+
   private resetSelections() {
+    this.discountType = '';
+    this.discountValue = 0;
     this.vatRateOverride = null;
     this.supplyFitIncluded = false;
     this.calculatedPrice = 0;
@@ -721,8 +726,7 @@ export class InvoiceComponent implements OnInit, OnDestroy {
     this.corrosionProtectionPrice   = 0;
     this.over50Km                   = false;
     this.includeShadeplus           = false;
-    this.shadePlusOptions = [];
-    this.shadePlusHasMultiple = false;
+    this.electricianPrice           = QUOTE_ELECTRICIAN_PRICE;
     this.selectedShadePlusId = null;
     this.selectedShadePlusDescription = '';
     this.includeValanceStyle = false;
@@ -784,6 +788,8 @@ export class InvoiceComponent implements OnInit, OnDestroy {
         takeUntil(this.destroy$),
         tap(brackets => {
           this.bracketsSubject$.next(brackets);
+          // Lines from a quote keep what was quoted instead of getting the defaults.
+          if (this.selectedQuote) { this.syncAddonSelections(); return; }
           const next = nextBracketSelection(brackets, armTypeId, this.selectedBrackets, this.autoBrackets);
           this.selectedBrackets = next.selected;
           this.autoBrackets = next.auto;
@@ -798,6 +804,8 @@ export class InvoiceComponent implements OnInit, OnDestroy {
         takeUntil(this.destroy$),
         tap(motors => {
           this.motorsSubject$.next(motors);
+          // Lines from a quote keep what was quoted instead of getting the defaults.
+          if (this.selectedQuote) { this.syncAddonSelections(); return; }
           const next = nextMotorSelection(motors, armTypeId, this.selectedMotor, this.autoMotor);
           this.selectedMotor = next.selected;
           this.autoMotor = next.auto;
@@ -861,14 +869,17 @@ export class InvoiceComponent implements OnInit, OnDestroy {
   }
 
   onBracketChange() {
-    this.removeAddonLineItem('bracket');
+    this.invoiceItemsSubject$.next(this.invoiceItemsSubject$.value.filter(i =>
+      i.id !== this.getAddonItemId('bracket') &&
+      (!i.id || i.id < QUOTE_BRACKET_ID_OFFSET || isKeptBracketLine(i, this.selectedBrackets))));
     if (!this.selectedBrackets || this.selectedBrackets.length === 0) return;
 
     // Look up by name in the current (arm-type-filtered) bracket list for correct prices
     const allBrackets = this.bracketsSubject$.value;
+    const needLine = bracketsWithoutKeptLine(this.invoiceItemsSubject$.value, this.selectedBrackets);
     const seen = new Set<string>();
     const selected = allBrackets.filter(b => {
-      if (!this.selectedBrackets.includes(b.bracketName)) return false;
+      if (!needLine.includes(b.bracketName)) return false;
       if (seen.has(b.bracketName)) return false;
       seen.add(b.bracketName);
       return true;
@@ -1346,11 +1357,13 @@ export class InvoiceComponent implements OnInit, OnDestroy {
   }
 
   private getAddonInsertIndex(type: string): number {
-    const typeOrder = ['bracket', 'arm', 'motor', 'heater', 'electrician', 'installation', 'ral', 'shadeplus', 'valance', 'wallsealing', 'lighting', 'control', 'framecolour', 'windsensor', 'corrosionprotection', 'over50km'];
+    const typeOrder = ['bracket', 'arm', 'motor', 'heater', 'electrician', 'installation', 'ral', 'shadeplus', 'valance', 'wallsealing', 'lighting', 'control', 'framecolour', 'windsensor', 'corrosionprotection', 'over50km', 'fabriccode'];
     const currentTypeIndex = typeOrder.indexOf(type);
     const currentItems = this.invoiceItemsSubject$.value;
     
-    let insertIndex = 1;
+    // Bracket lines that came from the quote sit straight after the awning line.
+    let insertIndex = 1 + (currentTypeIndex === 0 ? 0 :
+      currentItems.filter(item => item.id !== undefined && item.id >= QUOTE_BRACKET_ID_OFFSET).length);
     
     for (let i = 0; i < currentTypeIndex; i++) {
       const existingType = typeOrder[i];
@@ -1419,6 +1432,8 @@ export class InvoiceComponent implements OnInit, OnDestroy {
       terms:            this.terms,
       windSensorOption: this.selectedWindSensor || undefined,
       fabricCode:       this.fabricCode         || undefined,
+      discountType:     this.discountType || undefined,
+      discountValue:    this.discountType ? this.discountValue || 0 : undefined,
       includeDeliveryFee: this.includeDeliveryFee,
       invoiceItems: items.map(item => ({
         description: item.description,
@@ -1448,8 +1463,12 @@ export class InvoiceComponent implements OnInit, OnDestroy {
             this.sendInvoiceEmail(createdInvoice.id);
           }
           
+          const { selectedQuoteId, selectedWorkflowId } = this;
           setTimeout(() => {
+            // Another quote or workflow was picked meanwhile: leave it alone.
+            if (this.selectedQuoteId !== selectedQuoteId || this.selectedWorkflowId !== selectedWorkflowId) return;
             this.resetFormPartial();
+            this.cdr.markForCheck();
           }, 2000);
         }),
         catchError(error => {
@@ -1465,7 +1484,7 @@ export class InvoiceComponent implements OnInit, OnDestroy {
   private generatePdf(invoice: InvoiceDto) {
     const items = this.invoiceItemsSubject$.value;
     // Same figures as the API: it saves the fee as a "Delivery Fee" line with these items.
-    const { subtotal, deliveryFee, totalTax, total } = this.calcInvoiceTotals(items);
+    const { subtotal, deliveryFee, totalDiscount, totalTax, total } = this.calcInvoiceTotals(items);
 
     const pdfData: InvoicePdfData = {
       invoiceNumber: invoice.invoiceNumber,
@@ -1490,6 +1509,7 @@ export class InvoiceComponent implements OnInit, OnDestroy {
       })),
       subtotal: subtotal,
       deliveryFee: deliveryFee,
+      discount: totalDiscount > 0 ? totalDiscount : undefined,
       totalTax: totalTax,
       taxRate: this.vatRate,
       total: total,
@@ -1542,14 +1562,12 @@ export class InvoiceComponent implements OnInit, OnDestroy {
     this.invoiceStatus = 'Draft';
     this.emailToCustomer = false;
     
-    if (this.selectedQuote) {
-      this.loadInvoiceItemsFromQuote(this.selectedQuote);
-      this.presetSelectionsFromQuote(this.selectedQuote);
-    } else {
-      this.invoiceItemsSubject$.next([]);
-      this.resetSelections();
-    }
-    
+    // Start empty (total 0), so the same quote is not invoiced twice by accident.
+    this.selectedQuote = null;
+    this.selectedQuoteId = null;
+    this.resetSelections();
+    this.invoiceItemsSubject$.next([]);
+
     this.notificationService.success('');
   }
 

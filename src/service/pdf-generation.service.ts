@@ -53,6 +53,8 @@ export interface InvoicePdfData {
   subtotal: number;
   /** Shown as its own row under the subtotal when > 0. */
   deliveryFee?: number;
+  /** Shown as its own row above the VAT when > 0. */
+  discount?: number;
   totalTax: number;
   taxRate: number;
   total: number;
@@ -519,6 +521,12 @@ export class PdfGenerationService {
       totalsY += 6;
       doc.text('Delivery Fee:', totalsX, totalsY);
       doc.text(`€${data.deliveryFee.toFixed(2)}`, 185, totalsY, { align: 'right' });
+    }
+
+    if (data.discount && data.discount > 0) {
+      totalsY += 6;
+      doc.text('Discount:', totalsX, totalsY);
+      doc.text(`-€${data.discount.toFixed(2)}`, 185, totalsY, { align: 'right' });
     }
 
     totalsY += 6;

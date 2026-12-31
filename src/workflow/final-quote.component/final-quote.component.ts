@@ -20,6 +20,7 @@ import { QuoteFormBase, QuoteItemDisplay } from '../quote-form-base';
 import { OptionLookupDto } from '../../service/option-lookup.service';
 import { parseAwningDimensions } from '../quote.constants';
 import { withoutDeliveryFeeLines } from '../quote-totals';
+import { tagAddonLines } from '../saved-addons';
 import { allInLinesOfQuote } from '../customer-quote-lines';
 
 @Component({
@@ -169,9 +170,7 @@ export class FinalQuoteComponent extends QuoteFormBase implements OnInit {
     this.corrosionProtectionPrice   = 0;
     this.over50Km                   = false;
     this.includeShadeplus           = false;
-    this.shadePlusAllRows    = [];
-    this.shadePlusOptions    = [];
-    this.shadePlusHasMultiple = false;
+    // The ShadePlus options stay: they belong to the product, which is still selected.
     this.selectedShadePlusId = null;
     this.selectedShadePlusDescription = '';
     this.includeValanceStyle = false;
@@ -223,15 +222,21 @@ export class FinalQuoteComponent extends QuoteFormBase implements OnInit {
     if (!hasLinked) {
       this.populateFormFromQuote(quote);
     } else {
-      this.quoteItemsSubject$.next([]);
-      this.resetAddonCheckboxes();
+      this.clearQuoteLines();
     }
   }
 
   clearDraftSelection() {
     this.selectedDraftQuote = null;
     this.editingFinalQuote  = null;
-    this.quoteItemsSubject$.next([]);
+    this.clearQuoteLines();
+  }
+
+  /** Empties the lines, discount and every control, so the total goes back to 0. */
+  private clearQuoteLines() {
+    this.vatRateOverride   = null;
+    this.fabricCode         = '';
+    this.selectedWindSensor = '';
     this.discountType      = '';
     this.discountValue     = 0;
     this.enteredWidthCm    = null;
@@ -242,6 +247,7 @@ export class FinalQuoteComponent extends QuoteFormBase implements OnInit {
     this.installationFee   = 0;
     this.quoteFormSupplyFitIncluded = false;
     this.resetAddonCheckboxes();
+    this.quoteItemsSubject$.next([]);   // last, so the totals are worked out without the old discount
   }
 
   // ── Final quote actions ────────────────────────────────────────────────────
@@ -261,8 +267,7 @@ export class FinalQuoteComponent extends QuoteFormBase implements OnInit {
 
         if (this.editingFinalQuote?.quoteId === fq.quoteId) {
           this.editingFinalQuote = null;
-          this.quoteItemsSubject$.next([]);
-          this.resetAddonCheckboxes();
+          this.clearQuoteLines();
         }
         this.notificationService.success(`Final Quote ${fq.quoteNumber} deleted.`);
         this.workflowStateService.notifyWorkflowChanged();
@@ -306,7 +311,7 @@ export class FinalQuoteComponent extends QuoteFormBase implements OnInit {
       amount:             this.calculateAmount(qi.quantity, qi.unitPrice, qi.taxRate, qi.discountPercentage)
     }));
     this.restoreDeliveryFeeChoice(quote);
-    this.quoteItemsSubject$.next(items);
+    this.quoteItemsSubject$.next(tagAddonLines(items));
     this.ensureDefaultDeliveryFee();
     const restoredItems = this.quoteItemsSubject$.value;
     this.quoteFormRestoreItems = restoredItems;
@@ -400,10 +405,8 @@ export class FinalQuoteComponent extends QuoteFormBase implements OnInit {
             this.sendQuoteEmail(newQuote, pdfBase64);
           }
 
-          this.quoteItemsSubject$.next([]);
-          this.resetAddonCheckboxes();
-          this.discountType  = '';
-          this.discountValue = 0;
+          this.clearQuoteLines();
+          this.cdr.markForCheck();
         }),
         catchError(error => {
           this.notificationService.error(error.message || 'Error generating final quote. Please try again.');
@@ -420,8 +423,9 @@ export class FinalQuoteComponent extends QuoteFormBase implements OnInit {
       followUpDate:  this.followUpDate,
       notes:         this.notes,
       terms:         this.terms,
-      discountType:  this.discountType  || undefined,
-      discountValue: this.discountValue || undefined,
+      // Sent even when empty: the API keeps the old discount when these are missing.
+      discountType:  this.discountType,
+      discountValue: this.discountType ? this.discountValue || 0 : 0,
       windSensorOption: this.selectedWindSensor || undefined,
       fabricCode:    this.fabricCode    || undefined,
       includeDeliveryFee: this.includeDeliveryFee,
@@ -461,10 +465,8 @@ export class FinalQuoteComponent extends QuoteFormBase implements OnInit {
             this.sendQuoteEmail(updatedQuote, pdfBase64);
           }
 
-          this.quoteItemsSubject$.next([]);
-          this.resetAddonCheckboxes();
-          this.discountType  = '';
-          this.discountValue = 0;
+          this.clearQuoteLines();
+          this.cdr.markForCheck();
         }),
         catchError(error => {
           this.notificationService.error(error.message || 'Error updating final quote. Please try again.');

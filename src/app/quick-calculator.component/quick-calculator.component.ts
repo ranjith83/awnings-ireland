@@ -19,6 +19,7 @@ import {
 } from '../../service/workflow.service';
 import { PdfGenerationService, QuotePdfData } from '../../service/pdf-generation.service';
 import { chargedPrice, frameColourLine, nextBracketSelection, nextMotorSelection } from '../../workflow/addon-defaults';
+import { addonSelectionsFromLines } from '../../workflow/saved-addons';
 import { OptionLookupService, OptionLookupDto } from '../../service/option-lookup.service';
 import { NotificationService } from '../../service/notification.service';
 import { CreateQuoteDto, CreateQuoteService, ProductItemType } from '../../service/create-quote.service';
@@ -552,6 +553,7 @@ export class QuickCalculatorComponent implements OnInit, OnDestroy {
         if (this.selectedWorkflowId && this.selectedWorkflowId !== this.createWorkflowOption) {
           this.quoteLinked.emit(this.selectedWorkflowId);
         }
+        this.resetCalculator();
       },
       error: error => {
         const message = operationStage === 'customer'
@@ -1521,6 +1523,7 @@ export class QuickCalculatorComponent implements OnInit, OnDestroy {
     };
     this.savedQuotes = [saved, ...this.savedQuotes];
     this.persistSavedQuotes();
+    this.resetCalculator();
   }
 
   deleteSavedQuote(id: string) {
@@ -1529,7 +1532,20 @@ export class QuickCalculatorComponent implements OnInit, OnDestroy {
   }
 
   loadSavedQuote(sq: SavedQuote) {
-    this.calculatorItemsSubject$.next(withoutDeliveryFeeLines(sq.items).map(i => ({ ...i })));
+    this.resetCalculator();   // drop what was ticked for the previous estimate
+    const items = withoutDeliveryFeeLines(sq.items).map(i => ({ ...i }));
+    this.calculatorItemsSubject$.next(items);
+    Object.assign(this, addonSelectionsFromLines(items, {
+      brackets:     this.bracketsSubject$.value,
+      motors:       this.motorsSubject$.value,
+      heaters:      this.heatersSubject$.value,
+      controls:     this.controlsSubject$.value,
+      lighting:     this.lightingCassettesSubject$.value,
+      shadePlus:    this.shadePlusOptions,
+      frameColours: this.frameColourOptions
+    }));
+    this.selectedWindSensor = this.windSensorOptions.find(o =>
+      items.some(i => i.description === `Wind Sensor - ${o.label}`))?.value ?? '';
     this.discountType  = sq.discountType;
     this.discountValue = sq.discountValue;
     this.vatRateOverride = savedVatRateOverride(sq.items);

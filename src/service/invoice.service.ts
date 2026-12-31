@@ -19,6 +19,8 @@ export interface InvoiceDto {
   subTotal: number;
   taxAmount: number;
   discountAmount: number;
+  discountType?: string | null;
+  discountValue?: number;
   totalAmount: number;
   status: string;
   notes: string;
@@ -67,6 +69,9 @@ export interface CreateInvoiceDto {
   terms?: string;
   windSensorOption?: string;
   fabricCode?: string;
+  /** 'Percentage' or 'Fixed'; empty = no discount. */
+  discountType?: string;
+  discountValue?: number;
   /** Delivery fee checkbox: the API saves a "Delivery Fee" line when true. */
   includeDeliveryFee?: boolean;
   invoiceItems: CreateInvoiceItemDto[];
@@ -89,6 +94,8 @@ export interface UpdateInvoiceDto {
   terms?: string;
   windSensorOption?: string;
   fabricCode?: string;
+  discountType?: string;
+  discountValue?: number;
   includeDeliveryFee?: boolean;
   invoiceItems?: UpdateInvoiceItemDto[];
 }
